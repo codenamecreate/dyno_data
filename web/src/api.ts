@@ -3,7 +3,11 @@ import type {
   ConnectionTestResult,
   ListTablesPage,
   ProfileSummary,
+  QueryRequest,
+  ReadPage,
   SSOErrorBody,
+  ScanRequest,
+  SeedLocalResult,
   TableDescription,
 } from "./types";
 
@@ -73,6 +77,41 @@ export async function describeTable(
   tableName: string,
 ): Promise<TableDescription> {
   const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/describe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection }),
+  });
+  return parseJSON(res);
+}
+
+export async function queryTable(
+  connection: ConnectionSpec,
+  tableName: string,
+  query: QueryRequest,
+): Promise<ReadPage> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/query`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection, query }),
+  });
+  return parseJSON(res);
+}
+
+export async function scanTable(
+  connection: ConnectionSpec,
+  tableName: string,
+  scan: ScanRequest,
+): Promise<ReadPage> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/scan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection, scan }),
+  });
+  return parseJSON(res);
+}
+
+export async function seedLocalSample(connection: ConnectionSpec): Promise<SeedLocalResult> {
+  const res = await fetch("/api/local/seed", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ connection }),

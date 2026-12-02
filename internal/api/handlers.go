@@ -138,6 +138,95 @@ func (h *Handler) DescribeTable(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, desc)
 }
 
+type queryBody struct {
+	ConnectionRequest
+	Query ddb.QueryInput `json:"query"`
+}
+
+func (h *Handler) QueryTable(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req queryBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	svc, _, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	page, err := svc.Query(r.Context(), tableName, req.Query)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+type scanBody struct {
+	ConnectionRequest
+	Scan ddb.ScanInput `json:"scan"`
+}
+
+func (h *Handler) ScanTable(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req scanBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	svc, _, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	page, err := svc.Scan(r.Context(), tableName, req.Scan)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+type seedBody struct {
+	ConnectionRequest
+}
+
+func (h *Handler) SeedLocal(w http.ResponseWriter, r *http.Request) {
+	var req seedBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !req.Connection.IsLocalEndpoint() {
+		writeError(w, http.StatusForbidden, errors.New("seed is only available for local/emulated DynamoDB endpoints"))
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	if !local {
+		writeError(w, http.StatusForbidden, errors.New("seed is only available for local/emulated DynamoDB endpoints"))
+		return
+	}
+	result, err := svc.SeedLocalSample(r.Context())
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) writeAWSError(w http.ResponseWriter, profile string, err error) {
 	if sso, ok := awsinternal.AsSSOError(err); ok {
 		if sso.Profile == "" {

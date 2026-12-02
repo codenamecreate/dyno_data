@@ -32,6 +32,18 @@ func (m *mockTableAPI) DescribeTable(ctx context.Context, tableName string) (*dd
 	return &ddb.TableDescription{TableName: tableName}, nil
 }
 
+func (m *mockTableAPI) Query(ctx context.Context, tableName string, in ddb.QueryInput) (*ddb.ReadPage, error) {
+	return &ddb.ReadPage{Items: nil, Count: 0}, nil
+}
+
+func (m *mockTableAPI) Scan(ctx context.Context, tableName string, in ddb.ScanInput) (*ddb.ReadPage, error) {
+	return &ddb.ReadPage{Items: nil, Count: 0}, nil
+}
+
+func (m *mockTableAPI) SeedLocalSample(ctx context.Context) (*ddb.SeedLocalResult, error) {
+	return &ddb.SeedLocalResult{TableName: ddb.SampleTableName, ItemsSeeded: 1}, nil
+}
+
 type mockFactory struct {
 	client TableAPI
 	local  bool
@@ -83,6 +95,46 @@ func TestProfilesEndpoint(t *testing.T) {
 	h.Profiles(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatal(rec.Code)
+	}
+}
+
+func TestSeedLocalForbiddenForAWS(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: false},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":   "profile",
+			"region": "us-east-1",
+			"profile": "default",
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/local/seed", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	h.SeedLocal(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d want 403", rec.Code)
+	}
+}
+
+func TestSeedLocalOK(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":        "local",
+			"region":      "us-east-1",
+			"endpointUrl": "http://localhost:8000",
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/local/seed", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	h.SeedLocal(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 }
 
