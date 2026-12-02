@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { deleteItem, putItem, updateItem } from "./api";
+import { ConditionConflictError, deleteItem, putItem, updateItem } from "./api";
 import { itemToPlain, type ItemJSON } from "./dynamoJson";
 import { ItemJsonEditor } from "./ItemJsonEditor";
 import {
+  buildExpectedValues,
   buildUpdateChanges,
   diffItems,
   itemKey,
   parseDynamoItemJSON,
 } from "./itemEdit";
-import type { ConnectionSpec, TableDescription } from "./types";
+import type { ConnectionSpec, CustomConditionInput, TableDescription } from "./types";
+import { WriteConditionFields } from "./WriteConditionFields";
 
 interface Props {
   item: ItemJSON | null;
@@ -49,6 +51,9 @@ export function ItemInspector({
   const [error, setError] = useState<string | null>(null);
   const [showDelete, setShowDelete] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [guardEdits, setGuardEdits] = useState(true);
+  const [customCondition, setCustomCondition] = useState<CustomConditionInput | undefined>();
+  const [conflict, setConflict] = useState<string | null>(null);
 
   useEffect(() => {
     if (item) {
@@ -80,24 +85,39 @@ export function ItemInspector({
     }
     setSaving(true);
     setError(null);
+    setConflict(null);
+    const condition =
+      guardEdits || customCondition?.conditionExpression
+        ? {
+            expectedValues: guardEdits ? buildExpectedValues(item, after, locked) : undefined,
+            custom: customCondition?.conditionExpression?.trim() ? customCondition : undefined,
+          }
+        : undefined;
     try {
       if (commitMode === "replace") {
         await putItem(connection, tableName, {
           item: after,
           partitionKeyAttribute: pk,
           sortKeyAttribute: sk,
+          condition,
         });
       } else {
         const changes = buildUpdateChanges(item, after, locked);
         await updateItem(connection, tableName, {
           key: itemKey(item, pk, sk),
           changes,
+          condition,
         });
       }
       onChanged();
       setEditMode(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof ConditionConflictError) {
+        setConflict(e.message);
+        setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setSaving(false);
     }
@@ -186,6 +206,20 @@ export function ItemInspector({
               />
             )}
             <DiffPreview diff={diff} />
+            <WriteConditionFields
+              guardEnabled={guardEdits}
+              onGuardEnabled={setGuardEdits}
+              custom={customCondition}
+              onCustomChange={setCustomCondition}
+            />
+            {conflict && (
+              <div className="alert error conflict-banner">
+                {conflict}
+                <button type="button" className="btn btn-ghost" onClick={onChanged}>
+                  Reload latest item
+                </button>
+              </div>
+            )}
             <fieldset className="commit-mode">
               <legend>Commit as</legend>
               <label>

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -64,6 +65,15 @@ func (m *mockTableAPI) ImportItems(ctx context.Context, tableName string, in ddb
 
 func (m *mockTableAPI) BatchDeleteItems(ctx context.Context, tableName string, in ddb.BatchDeleteItemsInput) (*ddb.BatchDeleteResult, error) {
 	return &ddb.BatchDeleteResult{DeletedCount: len(in.Keys), DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) ExecutePartiQL(ctx context.Context, in ddb.PartiQLInput) (*ddb.PartiQLResult, error) {
+	return &ddb.PartiQLResult{Count: 0, DurationMs: 1, IsWrite: ddb.PartiQLIsWrite(in.Statement)}, nil
+}
+
+func (m *mockTableAPI) StreamTableExport(ctx context.Context, tableName string, in ddb.ExportInput, w io.Writer) (*ddb.ExportStats, error) {
+	_, _ = w.Write([]byte("id\na\n"))
+	return &ddb.ExportStats{ItemsExported: 1, DurationMs: 1}, nil
 }
 
 type mockFactory struct {

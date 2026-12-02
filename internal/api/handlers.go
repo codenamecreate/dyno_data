@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	awsinternal "github.com/codenamecreate/dyno_data/internal/aws"
 	ddb "github.com/codenamecreate/dyno_data/internal/dynamodb"
 	"github.com/codenamecreate/dyno_data/internal/safety"
+	dtypes "github.com/codenamecreate/dyno_data/internal/types"
 )
 
 // Handler holds API dependencies.
@@ -259,6 +261,9 @@ func (h *Handler) PutItem(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	result, err := svc.PutItem(r.Context(), tableName, req.Put)
 	if err != nil {
+		if mapMutationError(w, err) {
+			return
+		}
 		h.writeAWSError(w, req.Connection.Profile, err)
 		return
 	}
@@ -293,6 +298,9 @@ func (h *Handler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	result, err := svc.UpdateItem(r.Context(), tableName, req.Update)
 	if err != nil {
+		if mapMutationError(w, err) {
+			return
+		}
 		h.writeAWSError(w, req.Connection.Profile, err)
 		return
 	}
@@ -400,6 +408,131 @@ func (h *Handler) ImportItems(w http.ResponseWriter, r *http.Request) {
 	}
 	safety.LogMutation("ImportItems", tableName, req.Connection, local, start)
 	writeJSON(w, http.StatusOK, result)
+}
+
+type partiqlBody struct {
+	ConnectionRequest
+	Statement      string              `json:"statement"`
+	Parameters     []map[string]json.RawMessage `json:"parameters,omitempty"`
+	Limit          int32               `json:"limit,omitempty"`
+	NextToken      string              `json:"nextToken,omitempty"`
+	ConsistentRead *bool               `json:"consistentRead,omitempty"`
+}
+
+func (h *Handler) ExecutePartiQL(w http.ResponseWriter, r *http.Request) {
+	var req partiqlBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	stmt := req.Statement
+	if stmt == "" {
+		writeError(w, http.StatusBadRequest, errors.New("statement required"))
+		return
+	}
+	isWrite := ddb.PartiQLIsWrite(stmt)
+	if safety.ReadOnlyActive(req.Connection, r) && !ddb.PartiQLIsReadOnly(stmt) {
+		writeError(w, http.StatusForbidden, safety.ErrReadOnly)
+		return
+	}
+	if isWrite && h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	params := make([]dtypes.AttrJSON, 0, len(req.Parameters))
+	for i, p := range req.Parameters {
+		if len(p) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("parameter %d: empty", i))
+			return
+		}
+		params = append(params, dtypes.AttrJSON(p))
+	}
+	in := ddb.PartiQLInput{
+		Statement:      stmt,
+		Parameters:     params,
+		Limit:          req.Limit,
+		NextToken:      req.NextToken,
+		ConsistentRead: req.ConsistentRead,
+	}
+	start := time.Now()
+	result, err := svc.ExecutePartiQL(r.Context(), in)
+	if err != nil {
+		if mapMutationError(w, err) {
+			return
+		}
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	if isWrite || result.IsWrite {
+		safety.LogPartiQLMutation(req.Connection, local, start, "write")
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+type exportBody struct {
+	ConnectionRequest
+	Export ddb.ExportInput `json:"export"`
+}
+
+func (h *Handler) ExportTable(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req exportBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	svc, _, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	format := req.Export.Format
+	if format == "" {
+		format = "csv"
+	}
+	switch format {
+	case "csv":
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	case "dynamodb_json", "plain_json":
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Errorf("unknown format %q", format))
+		return
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-export.%s"`, tableName, exportFileExt(format)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	stats, err := svc.StreamTableExport(r.Context(), tableName, req.Export, w)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		slog.Warn("export error", "err", err.Error(), "table", tableName)
+		return
+	}
+	_ = stats
+}
+
+func exportFileExt(format string) string {
+	switch format {
+	case "csv":
+		return "csv"
+	case "plain_json":
+		return "ndjson"
+	default:
+		return "ndjson"
+	}
 }
 
 func (h *Handler) rejectWriteIfReadOnly(w http.ResponseWriter, r *http.Request, spec awsinternal.ConnectionSpec) bool {

@@ -22,12 +22,14 @@ type PutItemInput struct {
 	OnlyIfNotExists        bool            `json:"onlyIfNotExists,omitempty"`
 	PartitionKeyAttribute  string          `json:"partitionKeyAttribute"`
 	SortKeyAttribute       string          `json:"sortKeyAttribute,omitempty"`
+	Condition              *WriteConditionInput `json:"condition,omitempty"`
 }
 
 // UpdateItemInput is the API body for UpdateItem.
 type UpdateItemInput struct {
 	Key                dtypes.ItemJSON    `json:"key"`
 	Changes            UpdateChangesInput `json:"changes"`
+	Condition          *WriteConditionInput `json:"condition,omitempty"`
 }
 
 // DeleteItemInput is the API body for DeleteItem.
@@ -86,13 +88,32 @@ func (s *Service) PutItem(ctx context.Context, tableName string, in PutItemInput
 		Item:                   item,
 		ReturnConsumedCapacity: types.ReturnConsumedCapacityTotal,
 	}
+	var condBundles []*ExpressionBundle
 	if in.OnlyIfNotExists {
 		if in.PartitionKeyAttribute == "" {
 			return nil, fmt.Errorf("partitionKeyAttribute required when onlyIfNotExists is true")
 		}
-		cond := fmt.Sprintf("attribute_not_exists(#pk)")
-		req.ConditionExpression = &cond
-		req.ExpressionAttributeNames = map[string]string{"#pk": in.PartitionKeyAttribute}
+		cond := "attribute_not_exists(#pk)"
+		condBundles = append(condBundles, &ExpressionBundle{
+			Expression:               cond,
+			ExpressionAttributeNames: map[string]string{"#pk": in.PartitionKeyAttribute},
+		})
+	}
+	writeCond, err := CompileWriteCondition(in.Condition)
+	if err != nil {
+		return nil, err
+	}
+	if writeCond != nil {
+		condBundles = append(condBundles, writeCond)
+	}
+	combined, err := CombineConditionBundles(condBundles...)
+	if err != nil {
+		return nil, err
+	}
+	if combined != nil {
+		req.ConditionExpression = &combined.Expression
+		req.ExpressionAttributeNames = combined.ExpressionAttributeNames
+		req.ExpressionAttributeValues = combined.ExpressionAttributeValues
 	}
 	out, err := s.DDB.PutItem(ctx, req)
 	if err != nil {
@@ -131,6 +152,15 @@ func (s *Service) UpdateItem(ctx context.Context, tableName string, in UpdateIte
 		ExpressionAttributeValues: expr.ExpressionAttributeValues,
 		ReturnValues:              types.ReturnValueAllNew,
 		ReturnConsumedCapacity:    types.ReturnConsumedCapacityTotal,
+	}
+	writeCond, err := CompileWriteCondition(in.Condition)
+	if err != nil {
+		return nil, err
+	}
+	if writeCond != nil {
+		req.ConditionExpression = &writeCond.Expression
+		req.ExpressionAttributeNames = mergeNames(req.ExpressionAttributeNames, writeCond.ExpressionAttributeNames)
+		req.ExpressionAttributeValues = mergeValues(req.ExpressionAttributeValues, writeCond.ExpressionAttributeValues)
 	}
 	out, err := s.DDB.UpdateItem(ctx, req)
 	if err != nil {

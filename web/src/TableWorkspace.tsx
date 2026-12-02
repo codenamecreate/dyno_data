@@ -5,7 +5,9 @@ import { DataGrid } from "./DataGrid";
 import { CreateItemModal } from "./CreateItemModal";
 import { ImportModal } from "./ImportModal";
 import { ItemInspector } from "./ItemInspector";
+import { PartiQLPanel } from "./PartiQLPanel";
 import { QueryScanBuilder, type ReadMode } from "./QueryScanBuilder";
+import { ReadModeTabs } from "./ReadModeTabs";
 import { TableOverview } from "./TableOverview";
 import type {
   ConnectionSpec,
@@ -36,6 +38,7 @@ export function TableWorkspace({
   const [mode, setMode] = useState<ReadMode>("query");
   const [items, setItems] = useState<ItemJSON[]>([]);
   const [metrics, setMetrics] = useState<ReadPage | undefined>();
+  const [partiqlToken, setPartiqlToken] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspectorItem, setInspectorItem] = useState<ItemJSON | null>(null);
@@ -47,6 +50,7 @@ export function TableWorkspace({
     query?: QueryRequest;
     scan?: ScanRequest;
   } | null>(null);
+  const lastScanForExport = useRef<ScanRequest | undefined>();
   const pk = table?.keySchema.find((k) => k.keyType === "HASH")?.attributeName;
   const sk = table?.keySchema.find((k) => k.keyType === "RANGE")?.attributeName;
 
@@ -62,6 +66,7 @@ export function TableWorkspace({
           if (append && metrics?.lastEvaluatedKey) {
             scan.exclusiveStartKey = metrics.lastEvaluatedKey;
           }
+          lastScanForExport.current = body.scan;
           page = await scanTable(connection, tableName, scan);
         } else if (body.query) {
           const query = { ...body.query };
@@ -73,6 +78,7 @@ export function TableWorkspace({
           return;
         }
         lastRequest.current = body;
+        setPartiqlToken(undefined);
         setMetrics(page);
         setItems((prev) => (append ? [...prev, ...page.items] : page.items));
       } catch (e) {
@@ -88,10 +94,24 @@ export function TableWorkspace({
     [connection, table, tableName, metrics?.lastEvaluatedKey],
   );
 
+  const handlePartiqlResult = useCallback((page: ReadPage, token?: string, append?: boolean) => {
+    lastRequest.current = { mode: "partiql" };
+    lastScanForExport.current = undefined;
+    setMetrics(page);
+    setPartiqlToken(token);
+    setItems((prev) => (append ? [...prev, ...page.items] : page.items));
+  }, []);
+
   function loadMore() {
-    if (lastRequest.current) {
+    if (lastRequest.current && lastRequest.current.mode !== "partiql") {
       run(lastRequest.current, true);
     }
+  }
+
+  function refreshData() {
+    if (!lastRequest.current) return;
+    if (lastRequest.current.mode === "partiql") return;
+    run(lastRequest.current, false);
   }
 
   if (loadingMeta || !table) {
@@ -105,16 +125,31 @@ export function TableWorkspace({
         <TableOverview table={table} loading={false} />
       ) : (
         <>
-          <QueryScanBuilder
-            table={table}
-            mode={mode}
-            onModeChange={setMode}
-            onRun={(body) => run(body, false)}
-            loading={loading}
-            lastMetrics={metrics}
-            onLoadMore={loadMore}
-            hasMore={Boolean(metrics?.lastEvaluatedKey)}
-          />
+          <ReadModeTabs mode={mode} onModeChange={setMode} />
+          {mode === "partiql" ? (
+            <PartiQLPanel
+              tableName={tableName}
+              connection={connection}
+              readOnly={readOnly}
+              onResult={handlePartiqlResult}
+              loading={loading}
+              setLoading={setLoading}
+              setError={setError}
+              lastMetrics={metrics}
+              nextToken={partiqlToken}
+            />
+          ) : (
+            <QueryScanBuilder
+              table={table}
+              tableName={tableName}
+              mode={mode}
+              onRun={(body) => run(body, false)}
+              loading={loading}
+              lastMetrics={metrics}
+              onLoadMore={loadMore}
+              hasMore={Boolean(metrics?.lastEvaluatedKey)}
+            />
+          )}
           {error && <div className="alert error">{error}</div>}
           {items.length > 0 ? (
             <DataGrid
@@ -126,6 +161,7 @@ export function TableWorkspace({
               connection={connection}
               readOnly={readOnly}
               localConnection={localConnection}
+              exportScan={lastScanForExport.current}
               onNewItem={() => {
                 setCloneSeed(undefined);
                 setCreateOpen(true);
@@ -137,15 +173,13 @@ export function TableWorkspace({
               }}
               onRowClick={(item) => setInspectorItem(item)}
               onItemsUpdated={(next) => setItems(next)}
-              onBulkDeleted={() => {
-                if (lastRequest.current) run(lastRequest.current, false);
-              }}
+              onBulkDeleted={() => refreshData()}
+              onReloadAfterConflict={refreshData}
             />
           ) : (
             !loading && (
               <div className="empty-state">
-                Run a query or scan to load items. For keyed access, fill in the partition key and choose
-                Query.
+                Run a query, scan, or PartiQL statement to load items.
               </div>
             )
           )}
@@ -159,12 +193,10 @@ export function TableWorkspace({
         readOnly={readOnly}
         localConnection={localConnection}
         onClose={() => setInspectorItem(null)}
-        onChanged={() => {
-          if (lastRequest.current) run(lastRequest.current, false);
-        }}
+        onChanged={() => refreshData()}
         onDeleted={() => {
           setInspectorItem(null);
-          if (lastRequest.current) run(lastRequest.current, false);
+          refreshData();
         }}
         onClone={(source) => {
           setCloneSeed(structuredClone(source));
@@ -181,9 +213,7 @@ export function TableWorkspace({
         connection={connection}
         readOnly={readOnly}
         initialItem={cloneSeed}
-        onCreated={() => {
-          if (lastRequest.current) run(lastRequest.current, false);
-        }}
+        onCreated={() => refreshData()}
       />
       <ImportModal
         open={importOpen}
@@ -191,9 +221,7 @@ export function TableWorkspace({
         tableName={tableName}
         connection={connection}
         readOnly={readOnly}
-        onImported={() => {
-          if (lastRequest.current) run(lastRequest.current, false);
-        }}
+        onImported={() => refreshData()}
       />
     </div>
   );

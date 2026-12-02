@@ -47,3 +47,27 @@ func LogMutationCount(
 	}
 	slog.Info("dynamodb_mutation", attrs...)
 }
+
+// LogPartiQLMutation emits audit metadata for mutating PartiQL (no statement secrets beyond op class).
+func LogPartiQLMutation(
+	spec awsinternal.ConnectionSpec,
+	local bool,
+	start time.Time,
+	statementKind string,
+) {
+	attrs := []any{
+		"op", "PartiQL",
+		"statementKind", statementKind,
+		"mode", string(spec.Mode),
+		"region", spec.Region,
+		"local", local,
+		"durationMs", time.Since(start).Milliseconds(),
+	}
+	if spec.Profile != "" {
+		attrs = append(attrs, "profile", spec.Profile)
+	}
+	if spec.EndpointURL != "" {
+		attrs = append(attrs, "endpoint", spec.EndpointURL)
+	}
+	slog.Info("dynamodb_mutation", attrs...)
+}

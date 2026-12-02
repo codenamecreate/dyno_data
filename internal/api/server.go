@@ -36,6 +36,8 @@ func NewRouter() http.Handler {
 	r.Post("/api/tables/{name}/items/delete", h.DeleteItem)
 	r.Post("/api/tables/{name}/items/import", h.ImportItems)
 	r.Post("/api/tables/{name}/items/batch-delete", h.BatchDeleteItems)
+	r.Post("/api/tables/{name}/export", h.ExportTable)
+	r.Post("/api/partiql", h.ExecutePartiQL)
 	r.Post("/api/local/seed", h.SeedLocal)
 
 	spa := embed.SPAHandler{Root: staticFS}

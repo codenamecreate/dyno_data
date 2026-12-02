@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { batchDeleteItems, updateItem } from "./api";
+import { ConditionConflictError, batchDeleteItems, updateItem } from "./api";
 import {
   attrToDisplay,
   buildScalarAttr,
@@ -9,8 +9,14 @@ import {
   type AttrJSON,
   type ItemJSON,
 } from "./dynamoJson";
-import { buildUpdateChanges, downloadJSON, exportItems, itemKey } from "./itemEdit";
-import type { ConnectionSpec } from "./types";
+import { ExportModal } from "./ExportModal";
+import {
+  buildExpectedValues,
+  buildUpdateChanges,
+  itemKey,
+} from "./itemEdit";
+import type { ConnectionSpec, CustomConditionInput, ScanRequest } from "./types";
+import { WriteConditionFields } from "./WriteConditionFields";
 import {
   loadColumnPrefs,
   mergeColumnOrder,
@@ -32,6 +38,8 @@ interface Props {
   onRowClick: (item: ItemJSON, index: number) => void;
   onItemsUpdated: (items: ItemJSON[]) => void;
   onBulkDeleted: () => void;
+  exportScan?: ScanRequest;
+  onReloadAfterConflict?: () => void;
 }
 
 type ScalarType = "S" | "N" | "BOOL";
@@ -61,6 +69,8 @@ export function DataGrid({
   onRowClick,
   onItemsUpdated,
   onBulkDeleted,
+  exportScan,
+  onReloadAfterConflict,
 }: Props) {
   const pin = useMemo(() => {
     const p: string[] = [];
@@ -135,6 +145,10 @@ export function DataGrid({
   const [showReview, setShowReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [gridError, setGridError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [guardEdits, setGuardEdits] = useState(true);
+  const [customCondition, setCustomCondition] = useState<CustomConditionInput | undefined>();
+  const [exportOpen, setExportOpen] = useState(false);
 
   const lockedKeys = useMemo(() => pin, [pin]);
 
@@ -165,17 +179,35 @@ export function DataGrid({
         const after = draftItems[i];
         if (!before || JSON.stringify(before) === JSON.stringify(after)) continue;
         const changes = buildUpdateChanges(before, after, lockedKeys);
+        const condition =
+          guardEdits || customCondition?.conditionExpression
+            ? {
+                expectedValues: guardEdits
+                  ? buildExpectedValues(before, after, lockedKeys)
+                  : undefined,
+                custom: customCondition?.conditionExpression?.trim()
+                  ? customCondition
+                  : undefined,
+              }
+            : undefined;
         const res = await updateItem(connection, tableName, {
           key: itemKey(before, pkName, skName),
           changes,
+          condition,
         });
         next[i] = res.item ?? after;
       }
       onItemsUpdated(next);
       setDraftItems(next);
       setShowReview(false);
+      setConflict(null);
     } catch (e) {
-      setGridError(e instanceof Error ? e.message : String(e));
+      if (e instanceof ConditionConflictError) {
+        setConflict(e.message);
+        setGridError(null);
+      } else {
+        setGridError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setSaving(false);
     }
@@ -190,6 +222,8 @@ export function DataGrid({
     connection,
     tableName,
     onItemsUpdated,
+    guardEdits,
+    customCondition,
   ]);
 
   const discardStaging = () => {
@@ -308,21 +342,18 @@ export function DataGrid({
           </button>
         </div>
       )}
+      {conflict && (
+        <div className="alert error conflict-banner">
+          {conflict}
+          <button type="button" className="btn btn-ghost" onClick={() => onReloadAfterConflict?.()}>
+            Reload latest items
+          </button>
+        </div>
+      )}
       <div className="grid-toolbar">
         <span className="grid-toolbar-label">{items.length} row(s)</span>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => downloadJSON(`${tableName}-export-dynamo.json`, exportItems(items, false))}
-        >
-          Export DynamoDB JSON
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => downloadJSON(`${tableName}-export.json`, exportItems(items, true))}
-        >
-          Export plain JSON
+        <button type="button" className="btn btn-ghost" onClick={() => setExportOpen(true)}>
+          Export…
         </button>
         <button
           type="button"
@@ -466,6 +497,12 @@ export function DataGrid({
         <div className="modal-overlay" role="presentation" onClick={() => setShowReview(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog">
             <h3>Review staged changes</h3>
+            <WriteConditionFields
+              guardEnabled={guardEdits}
+              onGuardEnabled={setGuardEdits}
+              custom={customCondition}
+              onCustomChange={setCustomCondition}
+            />
             <ul className="staged-review-list">
               {[...dirtyCells].map((key) => {
                 const [ri, col] = key.split(":");
@@ -488,6 +525,17 @@ export function DataGrid({
           </div>
         </div>
       )}
+
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        tableName={tableName}
+        connection={connection}
+        items={draftItems}
+        visibleColumns={visible}
+        scanFilters={exportScan?.filters}
+        indexName={exportScan?.indexName}
+      />
 
       {showBulkDelete && (
         <BulkDeleteModal
