@@ -24,6 +24,7 @@ interface Props {
   mode: ReadMode;
   onRun: (body: { mode: ReadMode; query?: QueryRequest; scan?: ScanRequest }) => void;
   loading: boolean;
+  onCancel?: () => void;
   lastMetrics?: ReadPage;
   onLoadMore?: () => void;
   hasMore: boolean;
@@ -56,6 +57,7 @@ export function QueryScanBuilder({
   mode,
   onRun,
   loading,
+  onCancel,
   lastMetrics,
   onLoadMore,
   hasMore,
@@ -247,10 +249,15 @@ export function QueryScanBuilder({
 
       <FilterBuilder filters={filters} onChange={setFilters} onAdd={addFilter} />
 
-      <div style={{ marginTop: 12 }}>
+      <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
         <button type="button" className="btn btn-primary" disabled={loading} onClick={handleRun}>
           {loading ? "Running…" : "Run"}
         </button>
+        {loading && onCancel && (
+          <button type="button" className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
 
       {lastMetrics && (

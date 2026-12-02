@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectionDrawer } from "./ConnectionDrawer";
 import { TableWorkspace } from "./TableWorkspace";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
-import { describeTable, listTables, seedLocalSample } from "./api";
+import { describeTable, listTables, seedLocalSample, SSOAuthError } from "./api";
 import { environmentLabel, resolveEnvironment } from "./environment";
 import {
   connectionFromPreferences,
@@ -76,6 +76,7 @@ export default function App() {
   const [loadingOverview, setLoadingOverview] = useState<Record<string, boolean>>({});
   const [loadingTables, setLoadingTables] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [ssoHintProfile, setSsoHintProfile] = useState<string | undefined>();
   const [seeding, setSeeding] = useState(false);
   const [seedMessage, setSeedMessage] = useState<string | null>(null);
 
@@ -151,8 +152,15 @@ export default function App() {
     try {
       const page = await listTables(connectionWithRegion);
       setTables(page.tableNames);
+      setSsoHintProfile(undefined);
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      if (e instanceof SSOAuthError) {
+        setListError(`${e.message} — open Connection to sign in with AWS SSO.`);
+        setSsoHintProfile(e.profile ?? connectionWithRegion.profile);
+        setDrawerOpen(true);
+      } else {
+        setListError(e instanceof Error ? e.message : String(e));
+      }
       setTables([]);
     } finally {
       setLoadingTables(false);
@@ -399,6 +407,7 @@ export default function App() {
         onClose={() => setDrawerOpen(false)}
         connection={connection}
         onConnect={handleConnect}
+        ssoProfileHint={ssoHintProfile}
       />
     </div>
   );

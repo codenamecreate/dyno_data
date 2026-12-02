@@ -17,6 +17,8 @@ interface Props {
   setError: (msg: string | null) => void;
   lastMetrics?: ReadPage;
   nextToken?: string;
+  onCancel?: () => void;
+  abortRef?: React.MutableRefObject<AbortController | null>;
 }
 
 export function PartiQLPanel({
@@ -29,6 +31,8 @@ export function PartiQLPanel({
   setError,
   lastMetrics,
   nextToken,
+  onCancel,
+  abortRef,
 }: Props) {
   const connKey = connectionEnvironmentKey(connection);
   const [statement, setStatement] = useState(`SELECT * FROM "${tableName}"`);
@@ -54,14 +58,21 @@ export function PartiQLPanel({
         );
         if (!ok) return;
       }
+      abortRef?.current?.abort();
+      const ac = new AbortController();
+      if (abortRef) abortRef.current = ac;
       setLoading(true);
       setError(null);
       try {
-        const result: PartiQLResult = await executePartiQL(connection, {
-          statement: trimmed,
-          limit,
-          nextToken: append ? token : undefined,
-        });
+        const result: PartiQLResult = await executePartiQL(
+          connection,
+          {
+            statement: trimmed,
+            limit,
+            nextToken: append ? token : undefined,
+          },
+          ac.signal,
+        );
         pushPartiQLHistory(connKey, trimmed);
         setHistory(loadPartiQLHistory(connKey));
         const page: ReadPage = {
@@ -73,12 +84,19 @@ export function PartiQLPanel({
         };
         onResult(page, result.nextToken, append);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (e instanceof DOMException && e.name === "AbortError") {
+          setError("Request cancelled.");
+        } else {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
+        if (abortRef?.current === ac) {
+          abortRef.current = null;
+        }
         setLoading(false);
       }
     },
-    [connection, connKey, limit, onResult, readOnly, setError, setLoading],
+    [connection, connKey, limit, onResult, readOnly, setError, setLoading, abortRef],
   );
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -161,6 +179,11 @@ export function PartiQLPanel({
         >
           {loading ? "Running…" : "Run"}
         </button>
+        {loading && onCancel && (
+          <button type="button" className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
         {nextToken && (
           <button
             type="button"

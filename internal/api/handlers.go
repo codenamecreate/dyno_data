@@ -45,9 +45,12 @@ func (h *Handler) Defaults(w http.ResponseWriter, r *http.Request) {
 	if localEndpoint == "" {
 		localEndpoint = os.Getenv("AWS_ENDPOINT_URL")
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"localEndpoint": localEndpoint,
-		"region":        envOr("AWS_REGION", "us-east-1"),
+	hasEnv, hasSess := awsinternal.EnvCredentialsStatus()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"localEndpoint":     localEndpoint,
+		"region":            envOr("AWS_REGION", "us-east-1"),
+		"hasEnvCredentials": hasEnv,
+		"hasSessionToken":   hasSess,
 	})
 }
 
