@@ -38,7 +38,9 @@ This starts **DynamoDB Local** (port `8000`) and **LocalStack** (port `4566`). W
 aws sso login --profile your-profile   # if using SSO
 export AWS_PROFILE=your-profile
 docker run --rm -p 8080:8080 \
-  -v "${HOME}/.aws:/home/dyno/.aws:ro" \
+  -v "${HOME}/.aws/config:/home/dyno/.aws/config:ro" \
+  -v "${HOME}/.aws/credentials:/home/dyno/.aws/credentials:ro" \
+  -v "${HOME}/.aws/sso/cache:/home/dyno/.aws/sso/cache" \
   -e AWS_PROFILE="${AWS_PROFILE}" \
   ghcr.io/codenamecreate/dyno_data:latest
 ```

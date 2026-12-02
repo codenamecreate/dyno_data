@@ -13,3 +13,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Local development guide ([docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md)).
 - Release and distribution guide ([docs/RELEASING.md](docs/RELEASING.md)).
 - Reference Docker Compose stack for DynamoDB Local and LocalStack ([docs/examples/docker-compose.yml](docs/examples/docker-compose.yml)).
+- TablePro-style UX plan (multi-tab workspace, grid ergonomics, PartiQL, metrics, `N` precision, export/import, local-only table tooling).
+- AWS SSO Docker guidance (split `~/.aws` mounts, read-write `sso/cache`, Phase 2 device-code login).

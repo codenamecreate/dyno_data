@@ -18,7 +18,7 @@
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │  Browser (SPA)                                               │
-│  Tables · Schema/Indexes · Query/Scan builder · Item editor │
+│  Multi-tab workspace · Grid · PartiQL · Query/scan builder  │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS / JSON (localhost)
 ┌────────────────────────────▼────────────────────────────────┐
@@ -73,9 +73,11 @@ dyno_data/
 ├── cmd/dyno_data/          # main: serve, version, doctor
 ├── internal/
 │   ├── aws/                # session factory, endpoints, SSO
-│   ├── dynamodb/           # tables, query, scan, crud
+│   ├── dynamodb/           # tables, query, scan, crud, partiql
+│   ├── export/             # csv/json export, batch import
+│   ├── types/              # DynamoDB attribute JSON (N as string, etc.)
 │   ├── api/                # HTTP handlers, OpenAPI
-│   └── safety/             # confirmations, dry-run, limits
+│   └── safety/             # read-only lock, confirmations, dry-run
 ├── web/                    # React SPA
 ├── embed/                  # go:embed dist output
 ├── deploy/
@@ -109,8 +111,9 @@ The server uses **aws-sdk-go-v2** `config.LoadDefaultConfig` with `WithSharedCon
 |---------|----------|
 | **Profile format** | Standard `[profile my-sso]` blocks in `~/.aws/config` (CLI v2). |
 | **Token cache** | JSON files under `~/.aws/sso/cache/` keyed by SSO session; SDK reads them when the profile uses `sso_session` or legacy SSO fields. |
-| **Expired session** | API returns `401` with actionable error: run `aws sso login --profile <name>` on the machine that owns the cache (host when using Docker volume mount). |
-| **No browser in container** | Docker does not run interactive SSO login by default; users log in on the host, then start the container with the cache mounted read-only. Optional Phase 2: `dyno_data doctor` detects expiry and prints the exact login command. |
+| **Expired session** | API returns `401` with actionable error; Phase 2 adds in-app **OIDC device-code** re-auth (user opens verification URL in the host browser). Until then: `aws sso login --profile <name>` on the host or use in-app device flow when available. |
+| **Refreshable `sso-session`** | AWS SDK v2 may **write refreshed SSO tokens** back to `~/.aws/sso/cache` during use. A read-only cache mount breaks silent refresh and can cause confusing mid-session failures. See [Docker vs host: `~/.aws`](#docker-vs-host-aws). |
+| **`doctor` command** | Phase 2: detects expired SSO, wrong mount modes, and prints exact remediation. |
 
 ### Client credentials and session tokens
 
@@ -126,20 +129,42 @@ The server uses **aws-sdk-go-v2** `config.LoadDefaultConfig` with `WithSharedCon
 | **LocalStack** | `AWS_ENDPOINT_URL=http://localstack:4566` with region `us-east-1` and test credentials. |
 | **TLS / custom CA** | Phase 2: optional `AWS_CA_BUNDLE` mount for corporate proxies. |
 
-The UI exposes **Connection** settings: profile name, region override, endpoint URL (with “local mode” preset), and a read-only indicator of which credential source resolved.
+The UI exposes **Connection** settings: profile name, **region** (overridable via header switcher), endpoint URL (with “local mode” preset), **environment label** (local / staging / prod for banners), **read-only lock**, and a read-only indicator of which credential source resolved.
 
 ### Docker vs host: `~/.aws`
 
+Use **split mounts** so config stays read-only while the SSO cache can be updated by the SDK:
+
 ```text
-Host                          Container
-~/.aws/config      ──ro──►     /home/dyno/.aws/config
-~/.aws/credentials ──ro──►     /home/dyno/.aws/credentials
-~/.aws/sso/cache   ──ro──►     /home/dyno/.aws/sso/cache
+Host                              Container
+~/.aws/config          ──ro──►     /home/dyno/.aws/config
+~/.aws/credentials     ──ro──►     /home/dyno/.aws/credentials
+~/.aws/sso/cache       ──rw──►     /home/dyno/.aws/sso/cache
 ```
 
-- Mount **read-only** to reduce accidental tampering.
-- Set `HOME` or `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` inside the container to the mount path.
-- **Never** bake credentials into the image or commit them to the repo.
+| Mount | Mode | Why |
+|-------|------|-----|
+| `config`, `credentials` | **Read-only (`:ro`)** | Prevents the container from altering profiles or long-lived keys on the host. |
+| `sso/cache` | **Read-write** | IAM Identity Center **refreshable** `sso-session` tokens are persisted here; SDK v2 updates cache files after refresh. Read-only cache → refresh fails → spurious `401` / forced re-login. |
+
+**Trade-off (read-write SSO cache):** A compromised container process could overwrite or add cache entries on the host (not raw long-lived access keys, but still session-bearing). Mitigations: run the image as non-root, pin image digest, bind API to localhost, and prefer Phase 2 **device-code login inside the UI** so routine re-auth does not depend on host CLI. For maximal isolation, use static/session credentials in env for CI bots instead of SSO inside Docker.
+
+Do **not** mount all of `~/.aws` with a single `:ro` flag if SSO profiles are used—either use split mounts as above or mount only `sso/cache` without `:ro`.
+
+Set `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, and ensure `HOME` or paths point at `/home/dyno/.aws` inside the container.
+
+**Never** bake credentials into the image or commit them to the repo.
+
+### Phase 2: In-UI SSO (OIDC device code)
+
+For Docker and native users alike when the cache is empty or expired:
+
+1. User chooses **Sign in with AWS SSO** for a configured `sso-session`.
+2. API starts OIDC **device authorization**; UI shows user code + verification URL.
+3. User completes login in the **host** default browser (container has no desktop browser).
+4. API exchanges the device code and writes tokens to the mounted **`sso/cache`** (requires read-write cache mount in Docker).
+
+This mirrors `aws sso login` but keeps the user inside dyno_data’s workflow—no terminal required after initial profile setup in `~/.aws/config`.
 
 ### Security principles
 
@@ -147,36 +172,92 @@ Host                          Container
 - Optional Phase 2: HTTP basic auth or OIDC in front of the API for shared team deployments.
 - Log credential **source** and **account ID** (from STS `GetCallerIdentity`), never secret values.
 
+## UX & daily workflow (TablePro / console parity)
+
+dyno_data should feel like a **database client** (TablePlus / TablePro mental model) layered on DynamoDB semantics—not a minimal admin panel.
+
+### Workspace chrome
+
+| Feature | Behavior |
+|---------|----------|
+| **Multi-tab workspace** | Open multiple tables, saved queries, and PartiQL sessions in tabs; restore on reload from SQLite (tab set only, not credentials). |
+| **Environment banners** | Colour-coded strip per **connection**: e.g. green = local/emulator, amber = staging, red = production. Heuristics: custom endpoint → local; tag/account alias in connection name; user override. |
+| **Read-only lock** | Per-connection toggle: disables Put/Update/Delete, bulk delete, import, and PartiQL writes; queries/scans/exports still allowed. Persists per profile in local DB. |
+| **Region switcher** | Header control to change **active region** for the current connection (DynamoDB is regional); refreshes table list and invalidates stale tabs with a gentle prompt. |
+
+### Schemaless grid (item results)
+
+DynamoDB items are sparse maps; the grid must tolerate **heterogeneous rows**:
+
+- **Pin `PK` / `SK`** (or hash/range attribute names from table description) frozen on the left.
+- **Show/hide and reorder** columns; auto-discover attribute keys from the current result page with “show all sparse columns” opt-in for wide tables.
+- **Inline cell editing** with **staged changes**: edits accumulate locally; **review diff** (per row / per item) before **commit** or **discard** (Phase 1: single-item commit; Phase 2: multi-row batch commit).
+- **Duplicate / clone item**: copy item JSON, user edits key(s), PutItem as new row.
+- **Bulk delete**: multi-select rows → confirm count + keys → `BatchWriteItem` deletes (respects read-only lock).
+
+### Query surfaces
+
+- **Visual query/scan builder** (expressions, index picker, filters) — primary path for keyed access.
+- **PartiQL editor** (`ExecuteStatement`, `BatchExecuteStatement`) with syntax highlight, parameter placeholders, and **query history** (per connection, SQLite). Phase 2: run alongside builder in a split tab or second tab type.
+
 ## Core features
 
 ### 1. Table explorer
 
-- List tables (paginated `ListTables`).
-- **Table detail:** key schema, attributes, billing mode, TTL, streams (read-only), item count / size (when available).
+- List tables (paginated `ListTables`) in the active region.
+- **Table detail:** key schema, attributes, billing mode, **TTL attribute name**, streams (read-only), item count / size (when available).
 - **Indexes:** GSIs and LSIs with key schemas, projection, status.
 
 ### 2. Query & scan builder
 
 - **Query:** partition key required; sort key conditions; optional filter expressions; index selector (base / GSI / LSI).
 - **Scan:** full table with filter; strong warnings on cost and throttling.
-- **Pagination:** exclusive start key, page size limits, “load more” and export current page.
+- **Pagination:** exclusive start key, page size limits, “load more”.
 - **Expression helpers:** visual builder generating ConditionExpression / FilterExpression with attribute name/value placeholders (not raw string concatenation).
+- **Metrics panel (per request):** `ReturnConsumedCapacity` (RCUs/WCUs or on-demand units), **ScannedCount** vs **Count** (returned), and client-measured **latency**. Request `ReturnConsumedCapacity` when the connection allows.
 
-### 3. Item viewer & editor
+### 3. Data representation & precision
 
-- JSON and **type-aware** DynamoDB attribute view (S, N, B, BOOL, NULL, L, M, SS, NS, BS).
-- **Create / update / delete** with confirmation for destructive actions.
-- **Put vs UpdateItem:** choose full replace vs update expression for partial updates.
-- Import/export single item or page as JSON (with type metadata).
+| Topic | Design |
+|-------|--------|
+| **Number (`N`) precision** | Serialize all `N` values as **strings** in the Go API and React UI (`json.Number` / branded string type). Never parse attribute values into JS `Number` for persistence. Supports Snowflake IDs, large integers, and high-precision decimals. Unit tests: values &gt; `2^53 - 1`. |
+| **DynamoDB JSON vs plain JSON** | Global and per-panel toggle: **DynamoDB JSON** (`{"S":"x"}`, `{"N":"123"}`) for copy/paste with CLI/SDK; **plain JSON** for human editing. Same toggle for import buffer and export. |
+| **TTL & timestamps** | If table has TTL, render TTL field as **human-readable datetime** with UTC; epoch values elsewhere show formatted date on hover/detail. |
+| **Binary (`B`)** | Base64 in JSON view; hex preview in grid optional. |
 
-### 4. Safety guardrails
+### 4. Item viewer & editor
+
+- Grid + document inspector; type-aware attribute editing.
+- **Create / update / delete** with confirmation for destructive actions (disabled when read-only lock on).
+- **Put vs UpdateItem:** full replace vs update expression for partial updates.
+- **Optimistic locking (optional):** on edit, attach `ConditionExpression` `attribute_exists(pk) AND #v = :expectedVersion` (or compare-and-set on a user-chosen attribute / digest of item). Surface `ConditionalCheckFailedException` with merge UI (Phase 2).
+- **Staged edits:** diff view before commit; discard restores row state from last fetch.
+
+### 5. Export & import (local testing & data movement)
+
+- **Export:** current page or all loaded pages to **JSON** (respecting DynamoDB JSON toggle) and **CSV** (flatten top-level scalars; nested `M`/`L` as JSON strings in cells).
+- **Import:** bulk **JSON** array → `BatchWriteItem` with exponential backoff on `UnprocessedItems` and progress UI.
+- **Read-only connections:** export allowed; import blocked.
+
+### 6. Local-only table tooling
+
+When the connection uses a **local/custom endpoint** (DynamoDB Local, LocalStack):
+
+- **Create table** from UI (key schema, billing mode, TTL attribute).
+- **Seed sample items** or **clone schema** from a described table (copy key/GSI definitions, not data—or optional small sample).
+- **Delete table** with typed confirmation.
+
+On **real AWS endpoints**, table create/delete remains **disabled** (control-plane non-goal) to avoid accidental production damage.
+
+### 7. Safety guardrails
 
 | Guardrail | Detail |
 |-----------|--------|
-| **Destructive actions** | Typed confirmation (table name + key); optional “type DELETE” for table-level operations if ever added. |
-| **Scan limits** | Default page size cap; prominent cost warning before large scans. |
-| **Production hint** | If table name or account tags suggest prod, show banner (heuristic, configurable). |
-| **Dry-run** | Preview UpdateItem / DeleteItem payload before submit (Phase 2). |
+| **Read-only lock** | Connection-level hard stop on writes (see above). |
+| **Destructive actions** | Typed confirmation (table name + key); bulk delete shows count. |
+| **Scan limits** | Default page size cap; prominent cost warning before large scans; show scanned vs returned in metrics. |
+| **Production banner** | Red banner on prod-tagged connections; pairs with read-only default suggestion (opt-in). |
+| **Dry-run** | Preview UpdateItem / DeleteItem / batch payload before submit (Phase 2). |
 | **Audit log** | Append-only local log of mutations (who/when/profile — no item body unless opted in). |
 
 ## Phased roadmap
@@ -186,30 +267,54 @@ Host                          Container
 **Milestone 1.1 — Skeleton & connectivity**
 
 - Go API: health, `ListTables`, `DescribeTable`, connection test (`GetCallerIdentity`).
-- Credential resolution (env, profile file, SSO cache with clear errors).
-- React: connection screen, table list.
-- Dockerfile + compose example; CI: lint, test, build image (no publish yet).
+- Credential resolution (env, profile file, SSO cache with clear errors); document split `~/.aws` mounts.
+- React: connection screen, table list, **region switcher** (single region per session).
+- **DynamoDB JSON vs plain JSON** toggle on item JSON viewer.
+- API contract: **`N` types as strings** end-to-end.
+- Dockerfile + compose example (split AWS volume mounts); CI: lint, test, build image (no publish yet).
 
-**Milestone 1.2 — Read path**
+**Milestone 1.2 — Read path & grid**
 
 - Query and scan with pagination; GSI/LSI selection.
-- Item detail view (read-only).
+- **Schemaless grid**: pin PK/SK, column hide/show (basic).
+- **Query metrics:** consumed capacity, scanned vs returned, latency.
+- TTL attribute surfaced from `DescribeTable`; basic epoch hover formatting.
+- **Export** current results as JSON (page scope).
 
-**Milestone 1.3 — Write path (minimal)**
+**Milestone 1.3 — Write path & local tooling**
 
-- PutItem, UpdateItem, DeleteItem with confirmations.
+- PutItem, UpdateItem, DeleteItem with confirmations; single-item **staged diff** then commit.
+- **Read-only lock** (connection setting, enforced server-side).
+- **Local endpoints only:** create table + seed via UI or compose seed job; document schema clone as Phase 2.
 - DynamoDB Local + LocalStack documented and tested in compose.
+- JSON **import** via `BatchWriteItem` (single-table, backoff) for local testing.
 
-**Exit criteria:** A developer can clone the repo, run Docker Compose, point at LocalStack or a mounted AWS profile, and browse/edit items on a test table.
+**Exit criteria:** A developer can clone the repo, run Docker Compose with split SSO cache mount, point at LocalStack or a mounted AWS profile, browse/edit items with safe number handling, and seed a local table.
 
-### Phase 2 — Query/edit UX & AWS SSO polish
+### Phase 2 — TablePro-style UX, PartiQL & SSO polish
 
-- Visual expression builder; saved queries per table.
-- SSO expiry detection, `doctor` command, improved error copy.
-- Dry-run for updates/deletes; optional basic auth for shared Docker deploys.
-- Performance: parallel describe for index panel; cancel in-flight scan/query.
+**Milestone 2.1 — Workspace & grid ergonomics**
 
-**Exit criteria:** Daily-driver quality for engineers using SSO and multiple profiles.
+- **Multi-tab workspace** (tables, queries, PartiQL).
+- **Environment banners** (local / staging / prod).
+- Grid: column reorder, sparse column discovery, **multi-row staged edits**, duplicate item, **bulk delete**.
+- Saved queries per table; cancel in-flight scan/query.
+
+**Milestone 2.2 — PartiQL, metrics & edits**
+
+- **PartiQL editor** with history (`ExecuteStatement` / `BatchExecuteStatement`).
+- Visual expression builder polish; dry-run for mutations.
+- **Optimistic locking / conditional writes** on edit with conflict UI.
+- TTL human-readable rendering; CSV export.
+- Full **import** UX (progress, unprocessed retry).
+
+**Milestone 2.3 — AWS SSO in Docker**
+
+- **`dyno_data doctor`** for mount modes and token expiry.
+- **In-UI OIDC device-code SSO login** (verification URL in host browser); read-write `sso/cache` documented.
+- Optional HTTP basic auth for shared team Docker deploys.
+
+**Exit criteria:** Daily-driver quality for engineers: multi-tab workflow, PartiQL, SSO re-auth without host CLI, and production guardrails (banner + read-only).
 
 ### Phase 3 — Native cross-platform packaging
 
@@ -222,14 +327,16 @@ Host                          Container
 
 ## Non-goals (for now)
 
-- DynamoDB control plane (create/delete tables, IAM management).
+- **DynamoDB control plane on real AWS:** no create/delete table, update throughput, or IAM management against production endpoints.
+- **Exception (local only):** table create/delete/seed and schema clone on **DynamoDB Local / LocalStack** only (see §6 above).
 - Multi-tenant hosted SaaS.
 - Real-time replication or stream consumption UI (possible future phase).
 
 ## Success metrics
 
 - Time from `git clone` to viewing a LocalStack table **&lt; 10 minutes** (with Docker preinstalled).
-- SSO profile works with **only** host `aws sso login` + volume mount — no custom token import.
+- SSO works in Docker with **split mounts** (`config`/`credentials` ro, `sso/cache` rw) and Phase 2 **device-code** re-auth without terminal.
+- Large `N` values round-trip without precision loss in automated tests.
 - Single tagged release produces: multi-arch Docker image, checksumed binaries, and automated package manager PRs.
 
 ## Related documents

@@ -21,11 +21,13 @@ This guide covers prerequisites, running **dyno_data** in Docker (Phase 1 focus)
    aws configure sso
    ```
 
-2. Log in before starting dyno_data when using an SSO profile:
+2. Log in before starting dyno_data when using an SSO profile (host CLI **or** Phase 2 in-app device code):
 
    ```bash
    aws sso login --profile <your-profile>
    ```
+
+   **Docker + refreshable SSO:** mount `~/.aws/config` and `~/.aws/credentials` **read-only**, but mount `~/.aws/sso/cache` **read-write** so AWS SDK v2 can persist refreshed tokens. See [PLAN.md — Docker vs host](./PLAN.md#docker-vs-host-aws).
 
 3. Verify:
 
@@ -65,20 +67,26 @@ export AWS_PROFILE=your-profile
 docker compose -f docs/examples/docker-compose.yml up dyno_data
 ```
 
-Or with an explicit compose override once the `dyno_data` service is defined in the main project:
+Or with an explicit compose override once the `dyno_data` service is defined in the main project ( **split mounts** for SSO):
 
 ```bash
 docker run --rm -it \
   -p 8080:8080 \
   -e AWS_PROFILE="${AWS_PROFILE}" \
   -e AWS_REGION="${AWS_REGION:-us-east-1}" \
-  -v "${HOME}/.aws:/home/dyno/.aws:ro" \
+  -v "${HOME}/.aws/config:/home/dyno/.aws/config:ro" \
+  -v "${HOME}/.aws/credentials:/home/dyno/.aws/credentials:ro" \
+  -v "${HOME}/.aws/sso/cache:/home/dyno/.aws/sso/cache" \
   ghcr.io/codenamecreate/dyno_data:latest
 ```
 
 Open `http://localhost:8080`.
 
-**SSO note:** Run `aws sso login --profile your-profile` on the **host** before starting the container. The container reads refreshed tokens from `~/.aws/sso/cache`.
+**SSO notes:**
+
+- Before first start (Phase 1): run `aws sso login --profile your-profile` on the **host**, or complete **Sign in with AWS SSO** in the dyno_data UI (Phase 2 device-code flow).
+- The SDK may **write** refreshed SSO tokens into `sso/cache`; a read-only cache mount causes refresh failures.
+- Avoid a single `-v ~/.aws:/home/dyno/.aws:ro` mount when using IAM Identity Center profiles.
 
 ### 4. Run against local emulation
 
@@ -114,7 +122,9 @@ export AWS_REGION=us-east-1
 export AWS_ENDPOINT_URL=http://localstack:4566
 ```
 
-Create a test table with the AWS CLI against the endpoint, then refresh the table list in dyno_data.
+Create a test table with the AWS CLI against the endpoint, use the **local-only create table** UI when available, or run the optional `dynamodb-seed` service in compose—then refresh the table list in dyno_data.
+
+**Local vs real AWS:** Table **create/delete/seed** is supported only against local/custom endpoints. Real AWS accounts remain browse/query/edit only (no control plane).
 
 ## Building from source (when the codebase is present)
 
@@ -133,7 +143,10 @@ AWS_PROFILE=dev ./bin/dyno_data serve --listen 127.0.0.1:8080
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t dyno_data:local .
-docker run --rm -p 8080:8080 -v "${HOME}/.aws:/home/dyno/.aws:ro" \
+docker run --rm -p 8080:8080 \
+  -v "${HOME}/.aws/config:/home/dyno/.aws/config:ro" \
+  -v "${HOME}/.aws/credentials:/home/dyno/.aws/credentials:ro" \
+  -v "${HOME}/.aws/sso/cache:/home/dyno/.aws/sso/cache" \
   -e AWS_PROFILE=dev dyno_data:local
 ```
 
@@ -177,18 +190,28 @@ The UI will mirror `AWS_PROFILE` and allow per-session overrides (region, endpoi
 ### Suggested manual test checklist
 
 - [ ] List tables with SSO profile after host `aws sso login`
+- [ ] SSO refresh with `sso/cache` mounted read-write in Docker (session stays alive past token TTL)
 - [ ] List tables with named profile + `source_profile` role chain
-- [ ] Query GSI with filter expression
+- [ ] Region switcher changes table list for same profile
+- [ ] Read-only lock blocks writes; allows query/export
+- [ ] Query GSI with filter expression; metrics show RCU and scanned vs returned
+- [ ] Large `N` value (e.g. `9007199254740993`) round-trips without change
+- [ ] DynamoDB JSON ↔ plain JSON toggle on copy/paste
 - [ ] Scan shows warning and respects page cap
-- [ ] UpdateItem partial update vs PutItem replace
-- [ ] Delete requires confirmation
-- [ ] Expired SSO returns clear 401 message
+- [ ] Staged grid edit → review diff → commit / discard
+- [ ] UpdateItem partial update vs PutItem replace; conditional write conflict handled
+- [ ] Delete / bulk delete requires confirmation
+- [ ] Export JSON/CSV; import JSON with BatchWriteItem on LocalStack
+- [ ] Create table on LocalStack only (blocked on real AWS)
+- [ ] Expired SSO returns clear 401; Phase 2 device-code re-auth works in Docker
+- [ ] PartiQL `ExecuteStatement` appears in history (Phase 2)
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---------|----------------|-----|
-| `ExpiredToken` / SSO errors | Stale SSO cache | `aws sso login --profile <name>` on host; restart container |
+| `ExpiredToken` / SSO errors | Stale cache or `:ro` on `sso/cache` | Use rw cache mount; `aws sso login` or in-app device code (Phase 2) |
+| SSO works then fails mid-session | Cache mount read-only | Remount `~/.aws/sso/cache` without `:ro` |
 | Empty table list against Local | Wrong endpoint / region | Check `AWS_ENDPOINT_URL_*` and that compose network aliases resolve |
 | `AccessDeniedException` | IAM policy | Grant `dynamodb:List*`, `Describe*`, `Get*`, `Query`, `Scan`, and mutation actions on target tables |
 | Cannot reach DynamoDB from container | `localhost` vs service name | Use `host.docker.internal` (Docker Desktop) or compose service hostname |
