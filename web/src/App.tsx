@@ -2,13 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ConnectionDrawer } from "./ConnectionDrawer";
 import { TableWorkspace } from "./TableWorkspace";
-import { describeTable, listTables, seedLocalSample } from "./api";
+import { WorkspaceTabBar } from "./WorkspaceTabBar";
+import { describeTable, listTables, seedLocalSample, SSOAuthError } from "./api";
+import { environmentLabel, resolveEnvironment } from "./environment";
 import {
   connectionFromPreferences,
   loadPreferences,
   preferencesFromConnection,
   savePreferences,
 } from "./preferences";
+import {
+  loadWorkspaceTabNames,
+  saveWorkspaceTabNames,
+  tabsFromStoredNames,
+  type WorkspaceTab,
+} from "./workspaceStorage";
 import type { ConnectionSpec, ConnectionTestResult, TableDescription } from "./types";
 
 async function loadDefaults(): Promise<{ localEndpoint?: string; region?: string }> {
@@ -62,19 +70,28 @@ export default function App() {
   const [customRegion, setCustomRegion] = useState("");
   const [tables, setTables] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [overview, setOverview] = useState<TableDescription | undefined>();
+  const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [overviews, setOverviews] = useState<Record<string, TableDescription | null>>({});
+  const [loadingOverview, setLoadingOverview] = useState<Record<string, boolean>>({});
   const [loadingTables, setLoadingTables] = useState(false);
-  const [loadingOverview, setLoadingOverview] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [ssoHintProfile, setSsoHintProfile] = useState<string | undefined>();
   const [seeding, setSeeding] = useState(false);
   const [seedMessage, setSeedMessage] = useState<string | null>(null);
 
   const activeRegion = customRegion || connection.region;
 
   const connectionWithRegion = useMemo(
-    () => ({ ...connection, region: activeRegion }),
-    [connection, activeRegion],
+    () => ({ ...connection, region: activeRegion, readOnly }),
+    [connection, activeRegion, readOnly],
+  );
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  const environment = useMemo(
+    () => resolveEnvironment(connectionWithRegion, activeTab?.tableName),
+    [connectionWithRegion, activeTab?.tableName],
   );
 
   const persistPrefs = useCallback(
@@ -88,6 +105,46 @@ export default function App() {
     persistPrefs(connection, readOnly);
   }, [connection.mode, connection.profile, connection.region, connection.endpointUrl, readOnly, persistPrefs]);
 
+  const persistTabs = useCallback((next: WorkspaceTab[]) => {
+    saveWorkspaceTabNames(next.map((t) => t.tableName));
+  }, []);
+
+  const openTable = useCallback(
+    (tableName: string, opts?: { newTab?: boolean }) => {
+      if (!connected) return;
+      if (!opts?.newTab) {
+        const existing = tabs.find((t) => t.tableName === tableName);
+        if (existing) {
+          setActiveTabId(existing.id);
+          return;
+        }
+      }
+      const tab: WorkspaceTab = { id: crypto.randomUUID(), tableName };
+      setTabs((prev) => {
+        const next = [...prev, tab];
+        persistTabs(next);
+        return next;
+      });
+      setActiveTabId(tab.id);
+    },
+    [connected, tabs, persistTabs],
+  );
+
+  const closeTab = useCallback(
+    (id: string) => {
+      setTabs((prev) => {
+        const next = prev.filter((t) => t.id !== id);
+        persistTabs(next);
+        setActiveTabId((current) => {
+          if (current !== id) return current;
+          return next.length ? next[next.length - 1].id : null;
+        });
+        return next;
+      });
+    },
+    [persistTabs],
+  );
+
   const loadTables = useCallback(async () => {
     if (!connected) return;
     setLoadingTables(true);
@@ -95,8 +152,15 @@ export default function App() {
     try {
       const page = await listTables(connectionWithRegion);
       setTables(page.tableNames);
+      setSsoHintProfile(undefined);
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      if (e instanceof SSOAuthError) {
+        setListError(`${e.message} — open Connection to sign in with AWS SSO.`);
+        setSsoHintProfile(e.profile ?? connectionWithRegion.profile);
+        setDrawerOpen(true);
+      } else {
+        setListError(e instanceof Error ? e.message : String(e));
+      }
       setTables([]);
     } finally {
       setLoadingTables(false);
@@ -108,26 +172,26 @@ export default function App() {
   }, [loadTables]);
 
   useEffect(() => {
-    if (!selected || !connected) {
-      setOverview(undefined);
-      return;
+    if (!connected) return;
+    const stored = loadWorkspaceTabNames();
+    if (stored.length > 0) {
+      const restored = tabsFromStoredNames(stored);
+      setTabs(restored);
+      setActiveTabId(restored[0]?.id ?? null);
     }
-    let cancelled = false;
-    setLoadingOverview(true);
-    describeTable(connectionWithRegion, selected)
-      .then((d) => {
-        if (!cancelled) setOverview(d);
-      })
-      .catch(() => {
-        if (!cancelled) setOverview(undefined);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingOverview(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selected, connected, connectionWithRegion]);
+  }, [connected]);
+
+  useEffect(() => {
+    if (!connected) return;
+    for (const tab of tabs) {
+      if (tab.tableName in overviews || loadingOverview[tab.tableName]) continue;
+      setLoadingOverview((m) => ({ ...m, [tab.tableName]: true }));
+      describeTable(connectionWithRegion, tab.tableName)
+        .then((d) => setOverviews((o) => ({ ...o, [tab.tableName]: d })))
+        .catch(() => setOverviews((o) => ({ ...o, [tab.tableName]: null })))
+        .finally(() => setLoadingOverview((m) => ({ ...m, [tab.tableName]: false })));
+    }
+  }, [tabs, connected, connectionWithRegion, overviews, loadingOverview]); // overviews gate one fetch per table
 
   function handleConnect(spec: ConnectionSpec, test: ConnectionTestResult | null) {
     setConnection(spec);
@@ -137,7 +201,10 @@ export default function App() {
     setReadOnly(ro);
     persistPrefs(spec, ro);
     setDrawerOpen(false);
-    setSelected(null);
+    setTabs([]);
+    setActiveTabId(null);
+    setOverviews({});
+    saveWorkspaceTabNames([]);
   }
 
   async function handleSeed() {
@@ -151,7 +218,7 @@ export default function App() {
           : `Seeded ${res.itemsSeeded} items into ${res.tableName}.`,
       );
       await loadTables();
-      setSelected(res.tableName);
+      openTable(res.tableName);
     } catch (e) {
       setSeedMessage(e instanceof Error ? e.message : String(e));
     } finally {
@@ -243,6 +310,12 @@ export default function App() {
         </button>
       </header>
 
+      {connected && (
+        <div className={`env-banner env-${environment}`} role="status">
+          Environment: {environmentLabel(environment)}
+        </div>
+      )}
+
       <div className="main">
         <aside className="sidebar">
           <div className="sidebar-header">
@@ -273,8 +346,9 @@ export default function App() {
               <li key={name}>
                 <button
                   type="button"
-                  className={selected === name ? "active" : ""}
-                  onClick={() => setSelected(name)}
+                  className={activeTab?.tableName === name ? "active" : ""}
+                  onClick={(e) => openTable(name, { newTab: e.metaKey || e.ctrlKey })}
+                  title="Click to focus tab · Ctrl/Cmd+click opens another tab"
                 >
                   {name}
                 </button>
@@ -282,21 +356,20 @@ export default function App() {
             ))}
           </ul>
         </aside>
-        <main className="content">
+        <main className="content workspace-content">
+          <WorkspaceTabBar
+            tabs={tabs}
+            activeId={activeTabId}
+            onSelect={setActiveTabId}
+            onClose={closeTab}
+          />
           {!connected ? (
             <div className="empty-state">
               Connect to DynamoDB Local, LocalStack, or an AWS profile to list tables.
             </div>
-          ) : selected ? (
-            <TableWorkspace
-              tableName={selected}
-              table={overview}
-              loadingMeta={loadingOverview}
-              connection={connectionWithRegion}
-            />
-          ) : (
+          ) : tabs.length === 0 ? (
             <div className="empty-state">
-              Select a table from the sidebar.
+              Select a table from the sidebar (Ctrl/Cmd+click for a second tab on the same table).
               {local && (
                 <p style={{ marginTop: 16 }}>
                   <button type="button" className="btn btn-primary" disabled={seeding} onClick={handleSeed}>
@@ -305,6 +378,26 @@ export default function App() {
                 </p>
               )}
             </div>
+          ) : (
+            tabs.map((tab) => (
+              <div
+                key={tab.id}
+                className="workspace-panel"
+                hidden={tab.id !== activeTabId}
+                aria-hidden={tab.id !== activeTabId}
+              >
+                <TableWorkspace
+                  tableName={tab.tableName}
+                  table={overviews[tab.tableName] ?? undefined}
+                  loadingMeta={
+                    Boolean(loadingOverview[tab.tableName]) || !(tab.tableName in overviews)
+                  }
+                  connection={connectionWithRegion}
+                  readOnly={readOnly}
+                  localConnection={local}
+                />
+              </div>
+            ))
           )}
         </main>
       </div>
@@ -314,6 +407,7 @@ export default function App() {
         onClose={() => setDrawerOpen(false)}
         connection={connection}
         onConnect={handleConnect}
+        ssoProfileHint={ssoHintProfile}
       />
     </div>
   );

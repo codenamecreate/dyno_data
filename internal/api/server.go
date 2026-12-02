@@ -21,16 +21,31 @@ func NewRouter() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	if ba := BasicAuthFromEnv(); ba != nil {
+		r.Use(ba)
+	}
 	r.Use(corsMiddleware)
 
 	r.Get("/api/health", h.Health)
 	r.Get("/api/defaults", h.Defaults)
 	r.Get("/api/profiles", h.Profiles)
+	r.Post("/api/sso/start", h.SSOStart)
+	r.Post("/api/sso/poll", h.SSOPoll)
+	r.Post("/api/sso/accounts", h.SSOAccounts)
+	r.Post("/api/sso/roles", h.SSORoles)
+	r.Post("/api/sso/role-credentials", h.SSORoleCredentials)
 	r.Post("/api/connection/test", h.TestConnection)
 	r.Post("/api/tables", h.ListTables)
 	r.Post("/api/tables/{name}/describe", h.DescribeTable)
 	r.Post("/api/tables/{name}/query", h.QueryTable)
 	r.Post("/api/tables/{name}/scan", h.ScanTable)
+	r.Post("/api/tables/{name}/items/put", h.PutItem)
+	r.Post("/api/tables/{name}/items/update", h.UpdateItem)
+	r.Post("/api/tables/{name}/items/delete", h.DeleteItem)
+	r.Post("/api/tables/{name}/items/import", h.ImportItems)
+	r.Post("/api/tables/{name}/items/batch-delete", h.BatchDeleteItems)
+	r.Post("/api/tables/{name}/export", h.ExportTable)
+	r.Post("/api/partiql", h.ExecutePartiQL)
 	r.Post("/api/local/seed", h.SeedLocal)
 
 	spa := embed.SPAHandler{Root: staticFS}
@@ -47,7 +62,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Dyno-Read-Only")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

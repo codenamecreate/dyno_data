@@ -1,4 +1,4 @@
-export type ConnectionMode = "profile" | "credentials" | "local";
+export type ConnectionMode = "profile" | "credentials" | "local" | "env";
 
 export interface ConnectionSpec {
   mode: ConnectionMode;
@@ -8,6 +8,7 @@ export interface ConnectionSpec {
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
+  readOnly?: boolean;
 }
 
 export interface ProfileSummary {
@@ -135,4 +136,106 @@ export interface SeedLocalResult {
   tableName: string;
   createdTable: boolean;
   itemsSeeded: number;
+}
+
+export interface MutationResult {
+  item?: ItemJSON;
+  consumedCapacity?: ConsumedCapacity;
+  durationMs: number;
+}
+
+export interface ImportResult {
+  importedCount: number;
+  failedCount: number;
+  unprocessedCount: number;
+  durationMs: number;
+}
+
+export interface BatchDeleteResult {
+  deletedCount: number;
+  unprocessedCount: number;
+  consumedCapacity?: ConsumedCapacity;
+  durationMs: number;
+}
+
+export interface BatchDeleteRequest {
+  keys: ItemJSON[];
+}
+
+export interface PutItemRequest {
+  item: ItemJSON;
+  onlyIfNotExists?: boolean;
+  partitionKeyAttribute: string;
+  sortKeyAttribute?: string;
+  condition?: WriteConditionInput;
+}
+
+export interface ExpectedValueInput {
+  value?: AttrJSON;
+  absent?: boolean;
+}
+
+export interface CustomConditionInput {
+  conditionExpression: string;
+  expressionAttributeNames?: Record<string, string>;
+  expressionAttributeValues?: Record<string, AttrJSON>;
+}
+
+export interface WriteConditionInput {
+  expectedValues?: Record<string, ExpectedValueInput>;
+  custom?: CustomConditionInput;
+}
+
+export interface UpdateItemRequest {
+  key: ItemJSON;
+  changes: {
+    set?: Record<string, AttrJSON>;
+    remove?: string[];
+  };
+  condition?: WriteConditionInput;
+}
+
+export interface DeleteItemRequest {
+  key: ItemJSON;
+}
+
+export interface ImportItemsRequest {
+  items: unknown[];
+  format?: "dynamodb" | "plain";
+}
+
+export type DynamoAttrType = "S" | "N" | "BOOL" | "NULL" | "SS" | "NS" | "B" | "L" | "M";
+
+export interface PartiQLRequest {
+  statement: string;
+  parameters?: AttrJSON[];
+  limit?: number;
+  nextToken?: string;
+  consistentRead?: boolean;
+}
+
+export interface PartiQLResult {
+  items: ItemJSON[];
+  nextToken?: string;
+  count: number;
+  consumedCapacity?: ConsumedCapacity;
+  durationMs: number;
+  isWrite: boolean;
+}
+
+export type ExportFormat = "csv" | "dynamodb_json" | "plain_json";
+
+export interface TableExportRequest {
+  format: ExportFormat;
+  indexName?: string;
+  filters?: FilterRule[];
+  columns?: string[];
+  maxItems?: number;
+}
+
+export interface ConditionFailedErrorBody {
+  error: {
+    code: "condition_failed";
+    message: string;
+  };
 }

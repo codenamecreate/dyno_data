@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	awsinternal "github.com/codenamecreate/dyno_data/internal/aws"
 	ddb "github.com/codenamecreate/dyno_data/internal/dynamodb"
@@ -42,6 +45,35 @@ func (m *mockTableAPI) Scan(ctx context.Context, tableName string, in ddb.ScanIn
 
 func (m *mockTableAPI) SeedLocalSample(ctx context.Context) (*ddb.SeedLocalResult, error) {
 	return &ddb.SeedLocalResult{TableName: ddb.SampleTableName, ItemsSeeded: 1}, nil
+}
+
+func (m *mockTableAPI) PutItem(ctx context.Context, tableName string, in ddb.PutItemInput) (*ddb.MutationResult, error) {
+	return &ddb.MutationResult{DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) UpdateItem(ctx context.Context, tableName string, in ddb.UpdateItemInput) (*ddb.MutationResult, error) {
+	return &ddb.MutationResult{DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) DeleteItem(ctx context.Context, tableName string, in ddb.DeleteItemInput) (*ddb.MutationResult, error) {
+	return &ddb.MutationResult{DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) ImportItems(ctx context.Context, tableName string, in ddb.ImportItemsInput) (*ddb.ImportResult, error) {
+	return &ddb.ImportResult{ImportedCount: len(in.Items), DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) BatchDeleteItems(ctx context.Context, tableName string, in ddb.BatchDeleteItemsInput) (*ddb.BatchDeleteResult, error) {
+	return &ddb.BatchDeleteResult{DeletedCount: len(in.Keys), DurationMs: 1}, nil
+}
+
+func (m *mockTableAPI) ExecutePartiQL(ctx context.Context, in ddb.PartiQLInput) (*ddb.PartiQLResult, error) {
+	return &ddb.PartiQLResult{Count: 0, DurationMs: 1, IsWrite: ddb.PartiQLIsWrite(in.Statement)}, nil
+}
+
+func (m *mockTableAPI) StreamTableExport(ctx context.Context, tableName string, in ddb.ExportInput, w io.Writer) (*ddb.ExportStats, error) {
+	_, _ = w.Write([]byte("id\na\n"))
+	return &ddb.ExportStats{ItemsExported: 1, DurationMs: 1}, nil
 }
 
 type mockFactory struct {
@@ -135,6 +167,203 @@ func TestSeedLocalOK(t *testing.T) {
 	h.SeedLocal(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPutItemReadOnlyForbidden(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":     "local",
+			"region":   "us-east-1",
+			"readOnly": true,
+		},
+		"put": map[string]any{
+			"partitionKeyAttribute": "id",
+			"item": map[string]any{
+				"id": map[string]any{"S": "x"},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/put", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.PutItem(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPutItemOK(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":   "local",
+			"region": "us-east-1",
+		},
+		"put": map[string]any{
+			"partitionKeyAttribute": "id",
+			"item": map[string]any{
+				"id": map[string]any{"S": "x"},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/put", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.PutItem(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestImportReadOnlyEnvForbidden(t *testing.T) {
+	t.Setenv("DYNO_DATA_READ_ONLY", "true")
+	defer t.Setenv("DYNO_DATA_READ_ONLY", "")
+
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":   "local",
+			"region": "us-east-1",
+		},
+		"import": map[string]any{
+			"items": []map[string]any{
+				{"id": map[string]any{"S": "a"}},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/import", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.ImportItems(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUpdateItemHandler(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{"mode": "local", "region": "us-east-1"},
+		"update": map[string]any{
+			"key": map[string]any{"id": map[string]any{"S": "1"}},
+			"changes": map[string]any{
+				"set": map[string]any{
+					"status": map[string]any{"S": "active"},
+				},
+				"remove": []string{"temp"},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/update", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.UpdateItem(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeleteItemHandler(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{"mode": "local", "region": "us-east-1"},
+		"delete": map[string]any{
+			"key": map[string]any{"id": map[string]any{"S": "1"}},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/delete", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.DeleteItem(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchDeleteReadOnlyForbidden(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":     "local",
+			"region":   "us-east-1",
+			"readOnly": true,
+		},
+		"delete": map[string]any{
+			"keys": []map[string]any{
+				{"id": map[string]any{"S": "a"}},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/batch-delete", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.BatchDeleteItems(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchDeleteOK(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{"mode": "local", "region": "us-east-1"},
+		"delete": map[string]any{
+			"keys": []map[string]any{
+				{"id": map[string]any{"S": "a"}},
+				{"id": map[string]any{"S": "b"}},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/batch-delete", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.BatchDeleteItems(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	var result ddb.BatchDeleteResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCount != 2 {
+		t.Fatalf("deleted %d want 2", result.DeletedCount)
 	}
 }
 

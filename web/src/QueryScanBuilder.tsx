@@ -12,14 +12,19 @@ import type {
   TableDescription,
 } from "./types";
 
-export type ReadMode = "query" | "scan";
+import { SavedQueriesBar } from "./SavedQueriesBar";
+import type { SavedQuery } from "./savedQueriesStorage";
+import type { ReadMode } from "./ReadModeTabs";
+
+export type { ReadMode };
 
 interface Props {
   table: TableDescription;
+  tableName: string;
   mode: ReadMode;
-  onModeChange: (m: ReadMode) => void;
   onRun: (body: { mode: ReadMode; query?: QueryRequest; scan?: ScanRequest }) => void;
   loading: boolean;
+  onCancel?: () => void;
   lastMetrics?: ReadPage;
   onLoadMore?: () => void;
   hasMore: boolean;
@@ -48,10 +53,11 @@ const SK_OPS: SortKeyOperator[] = ["=", "<", "<=", ">", ">=", "begins_with", "be
 
 export function QueryScanBuilder({
   table,
+  tableName,
   mode,
-  onModeChange,
   onRun,
   loading,
+  onCancel,
   lastMetrics,
   onLoadMore,
   hasMore,
@@ -101,6 +107,9 @@ export function QueryScanBuilder({
     return filters.filter((f) => f.attribute.trim() !== "");
   }
 
+  const [lastQuery, setLastQuery] = useState<QueryRequest | undefined>();
+  const [lastScan, setLastScan] = useState<ScanRequest | undefined>();
+
   function handleRun() {
     if (mode === "scan") {
       const scan: ScanRequest = {
@@ -108,6 +117,7 @@ export function QueryScanBuilder({
         filters: buildFilters(),
         limit,
       };
+      setLastScan(scan);
       onRun({ mode: "scan", scan });
       return;
     }
@@ -137,7 +147,18 @@ export function QueryScanBuilder({
         valueTo: buildScalarAttr(skType, skValueTo),
       };
     }
+    setLastQuery(query);
     onRun({ mode: "query", query });
+  }
+
+  function loadSaved(q: SavedQuery) {
+    if (q.kind === "scan" && q.scan) {
+      onRun({ mode: "scan", scan: q.scan });
+      return;
+    }
+    if (q.kind === "query" && q.query) {
+      onRun({ mode: "query", query: q.query });
+    }
   }
 
   const scannedVsReturned =
@@ -147,9 +168,18 @@ export function QueryScanBuilder({
       </span>
     ) : null;
 
+  const canSave = mode === "scan" ? Boolean(lastScan) : Boolean(lastQuery);
+
   return (
     <section className="builder-panel">
-      <ReadModeTabs mode={mode} onModeChange={onModeChange} />
+      <SavedQueriesBar
+        tableName={tableName}
+        kind={mode === "scan" ? "scan" : "query"}
+        canSave={canSave}
+        currentQuery={lastQuery}
+        currentScan={lastScan}
+        onLoad={loadSaved}
+      />
       {mode === "scan" && (
         <div className="alert scan-warning">
           Scan reads every item in the index segment (up to your limit). It can consume many RCUs
@@ -219,10 +249,15 @@ export function QueryScanBuilder({
 
       <FilterBuilder filters={filters} onChange={setFilters} onAdd={addFilter} />
 
-      <div style={{ marginTop: 12 }}>
+      <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
         <button type="button" className="btn btn-primary" disabled={loading} onClick={handleRun}>
           {loading ? "Running…" : "Run"}
         </button>
+        {loading && onCancel && (
+          <button type="button" className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
 
       {lastMetrics && (
@@ -356,33 +391,6 @@ function filterValueRaw(v?: AttrJSON): string {
   if ("N" in v) return String(v.N);
   if ("BOOL" in v) return v.BOOL ? "true" : "false";
   return "";
-}
-
-function ReadModeTabs({
-  mode,
-  onModeChange,
-}: {
-  mode: ReadMode;
-  onModeChange: (m: ReadMode) => void;
-}) {
-  return (
-    <div className="tabs read-tabs">
-      <button
-        type="button"
-        className={mode === "query" ? "active" : ""}
-        onClick={() => onModeChange("query")}
-      >
-        Query
-      </button>
-      <button
-        type="button"
-        className={mode === "scan" ? "active" : ""}
-        onClick={() => onModeChange("scan")}
-      >
-        Scan
-      </button>
-    </div>
-  );
 }
 
 function KeyInputs({
