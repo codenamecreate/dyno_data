@@ -40,19 +40,21 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
-          cp -r dist ../embed/dist
 
       - name: Go test and vet
         run: |
           go vet ./...
           go test ./...
 
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@v0
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--snapshot --clean' || '' }}
+          args: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'release --snapshot --clean' || 'release --clean' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

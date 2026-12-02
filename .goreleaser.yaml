@@ -4,7 +4,8 @@ project_name: dyno_data
 
 before:
   hooks:
-    - go mod tidy
+  - sh -c 'rm -rf embed/dist/* && cp -r web/dist/* embed/dist/'
+  - go mod tidy
 
 builds:
   - id: dyno_data
