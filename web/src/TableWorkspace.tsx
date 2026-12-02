@@ -40,6 +40,7 @@ export function TableWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [inspectorItem, setInspectorItem] = useState<ItemJSON | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [cloneSeed, setCloneSeed] = useState<ItemJSON | undefined>();
   const [importOpen, setImportOpen] = useState(false);
   const lastRequest = useRef<{
     mode: ReadMode;
@@ -122,10 +123,23 @@ export function TableWorkspace({
               skName={sk}
               ttlAttribute={table.ttl?.enabled ? table.ttl.attributeName : undefined}
               tableName={tableName}
+              connection={connection}
               readOnly={readOnly}
-              onNewItem={() => setCreateOpen(true)}
+              localConnection={localConnection}
+              onNewItem={() => {
+                setCloneSeed(undefined);
+                setCreateOpen(true);
+              }}
               onImport={() => setImportOpen(true)}
+              onCloneItem={(item) => {
+                setCloneSeed(structuredClone(item));
+                setCreateOpen(true);
+              }}
               onRowClick={(item) => setInspectorItem(item)}
+              onItemsUpdated={(next) => setItems(next)}
+              onBulkDeleted={() => {
+                if (lastRequest.current) run(lastRequest.current, false);
+              }}
             />
           ) : (
             !loading && (
@@ -152,13 +166,21 @@ export function TableWorkspace({
           setInspectorItem(null);
           if (lastRequest.current) run(lastRequest.current, false);
         }}
+        onClone={(source) => {
+          setCloneSeed(structuredClone(source));
+          setCreateOpen(true);
+        }}
       />
       <CreateItemModal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateOpen(false);
+          setCloneSeed(undefined);
+        }}
         table={table}
         connection={connection}
         readOnly={readOnly}
+        initialItem={cloneSeed}
         onCreated={() => {
           if (lastRequest.current) run(lastRequest.current, false);
         }}

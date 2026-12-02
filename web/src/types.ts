@@ -151,6 +151,17 @@ export interface ImportResult {
   durationMs: number;
 }
 
+export interface BatchDeleteResult {
+  deletedCount: number;
+  unprocessedCount: number;
+  consumedCapacity?: ConsumedCapacity;
+  durationMs: number;
+}
+
+export interface BatchDeleteRequest {
+  keys: ItemJSON[];
+}
+
 export interface PutItemRequest {
   item: ItemJSON;
   onlyIfNotExists?: boolean;

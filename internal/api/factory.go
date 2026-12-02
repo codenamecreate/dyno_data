@@ -19,6 +19,7 @@ type TableAPI interface {
 	UpdateItem(ctx context.Context, tableName string, in ddb.UpdateItemInput) (*ddb.MutationResult, error)
 	DeleteItem(ctx context.Context, tableName string, in ddb.DeleteItemInput) (*ddb.MutationResult, error)
 	ImportItems(ctx context.Context, tableName string, in ddb.ImportItemsInput) (*ddb.ImportResult, error)
+	BatchDeleteItems(ctx context.Context, tableName string, in ddb.BatchDeleteItemsInput) (*ddb.BatchDeleteResult, error)
 }
 
 // DynamoDBFactory builds a DynamoDB client from a connection spec.
