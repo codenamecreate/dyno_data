@@ -339,6 +339,40 @@ type importItemsBody struct {
 	Import ddb.ImportItemsInput `json:"import"`
 }
 
+type batchDeleteBody struct {
+	ConnectionRequest
+	Delete ddb.BatchDeleteItemsInput `json:"delete"`
+}
+
+func (h *Handler) BatchDeleteItems(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req batchDeleteBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	start := time.Now()
+	result, err := svc.BatchDeleteItems(r.Context(), tableName, req.Delete)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	safety.LogMutationCount("BatchDeleteItems", tableName, req.Connection, local, start, len(req.Delete.Keys))
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) ImportItems(w http.ResponseWriter, r *http.Request) {
 	tableName := chi.URLParam(r, "name")
 	if tableName == "" {

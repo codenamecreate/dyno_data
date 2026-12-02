@@ -696,3 +696,155 @@ table.data-table th {
 .grid-toolbar {
   flex-wrap: wrap;
 }
+
+.env-banner {
+  padding: 6px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--border);
+}
+
+.env-banner.env-local {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--local);
+}
+
+.env-banner.env-staging {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--warning);
+}
+
+.env-banner.env-production {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--danger);
+}
+
+.workspace-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.workspace-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.workspace-tab-wrap {
+  display: inline-flex;
+  align-items: stretch;
+  margin: 0;
+}
+
+.workspace-tab {
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 6px 12px;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.workspace-tab.active {
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.workspace-tab-close {
+  border: 1px solid var(--border);
+  border-left: none;
+  border-bottom: none;
+  border-radius: 0 8px 0 0;
+  background: var(--bg);
+  color: var(--text-muted);
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.workspace-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-panel[hidden] {
+  display: none;
+}
+
+.staged-bar,
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.bulk-bar {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.cell-dirty {
+  background: rgba(245, 158, 11, 0.12);
+  outline: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.cell-inline-input {
+  width: 100%;
+  min-width: 80px;
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.col-select {
+  width: 36px;
+  text-align: center;
+}
+
+.col-actions {
+  width: 72px;
+}
+
+.col-draggable {
+  cursor: grab;
+}
+
+.row-selected {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.btn-xs {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.col-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.col-move-btns {
+  display: flex;
+  gap: 2px;
+}
+
+.staged-review-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+}

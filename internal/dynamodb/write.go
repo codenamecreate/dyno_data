@@ -56,6 +56,19 @@ type ImportResult struct {
 	DurationMs        int64 `json:"durationMs"`
 }
 
+// BatchDeleteItemsInput deletes multiple items by key.
+type BatchDeleteItemsInput struct {
+	Keys []dtypes.ItemJSON `json:"keys"`
+}
+
+// BatchDeleteResult summarizes a bulk delete.
+type BatchDeleteResult struct {
+	DeletedCount       int                   `json:"deletedCount"`
+	UnprocessedCount   int                   `json:"unprocessedCount"`
+	ConsumedCapacity   *ConsumedCapacityJSON `json:"consumedCapacity,omitempty"`
+	DurationMs         int64                 `json:"durationMs"`
+}
+
 // batchWriteAPI is satisfied by *dynamodb.Client; used for retry tests.
 type batchWriteAPI interface {
 	BatchWriteItem(ctx context.Context, params *dynamodb.BatchWriteItemInput, optFns ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error)
@@ -159,6 +172,24 @@ func (s *Service) DeleteItem(ctx context.Context, tableName string, in DeleteIte
 	return res, nil
 }
 
+// BatchDeleteItems removes items by key via BatchWriteItem delete requests.
+func (s *Service) BatchDeleteItems(ctx context.Context, tableName string, in BatchDeleteItemsInput) (*BatchDeleteResult, error) {
+	start := time.Now()
+	if len(in.Keys) == 0 {
+		return &BatchDeleteResult{DurationMs: time.Since(start).Milliseconds()}, nil
+	}
+	deleted, unprocessed, cc, err := batchWriteDeleteItems(ctx, s.DDB, tableName, in.Keys)
+	if err != nil {
+		return nil, err
+	}
+	return &BatchDeleteResult{
+		DeletedCount:     deleted,
+		UnprocessedCount: unprocessed,
+		ConsumedCapacity: cc,
+		DurationMs:       time.Since(start).Milliseconds(),
+	}, nil
+}
+
 // ImportItems bulk-writes items with chunking and backoff on unprocessed keys.
 func (s *Service) ImportItems(ctx context.Context, tableName string, in ImportItemsInput) (*ImportResult, error) {
 	start := time.Now()
@@ -211,6 +242,72 @@ func decodeImportItems(in ImportItemsInput) ([]dtypes.ItemJSON, error) {
 		}
 	}
 	return out, nil
+}
+
+func batchWriteDeleteItems(
+	ctx context.Context,
+	api batchWriteAPI,
+	tableName string,
+	keys []dtypes.ItemJSON,
+) (deleted, unprocessed int, cc *ConsumedCapacityJSON, err error) {
+	writes := make([]types.WriteRequest, 0, len(keys))
+	for _, keyJSON := range keys {
+		key, convErr := dtypes.ItemToSDK(keyJSON)
+		if convErr != nil {
+			return 0, 0, nil, convErr
+		}
+		writes = append(writes, types.WriteRequest{
+			DeleteRequest: &types.DeleteRequest{Key: key},
+		})
+	}
+	pending := writes
+	var agg *ConsumedCapacityJSON
+	for attempt := 0; len(pending) > 0 && attempt <= maxBatchRetries; attempt++ {
+		if attempt > 0 {
+			sleepBatchBackoff(attempt)
+		}
+		var next []types.WriteRequest
+		for i := 0; i < len(pending); i += batchWriteSize {
+			end := i + batchWriteSize
+			if end > len(pending) {
+				end = len(pending)
+			}
+			chunk := pending[i:end]
+			out, callErr := api.BatchWriteItem(ctx, &dynamodb.BatchWriteItemInput{
+				RequestItems:           map[string][]types.WriteRequest{tableName: chunk},
+				ReturnConsumedCapacity: types.ReturnConsumedCapacityTotal,
+			})
+			if callErr != nil {
+				return deleted, unprocessed, agg, callErr
+			}
+			if len(out.ConsumedCapacity) > 0 {
+				mapped := mapWriteCapacity(&out.ConsumedCapacity[0])
+				agg = mergeWriteCapacity(agg, mapped)
+			}
+			unproc := out.UnprocessedItems[tableName]
+			deleted += len(chunk) - len(unproc)
+			if len(unproc) > 0 {
+				next = append(next, unproc...)
+			}
+		}
+		pending = next
+	}
+	unprocessed = len(pending)
+	return deleted, unprocessed, agg, nil
+}
+
+func mergeWriteCapacity(a, b *ConsumedCapacityJSON) *ConsumedCapacityJSON {
+	if b == nil {
+		return a
+	}
+	if a == nil {
+		return b
+	}
+	out := *a
+	out.CapacityUnits += b.CapacityUnits
+	out.WriteUnits += b.WriteUnits
+	out.ReadUnits += b.ReadUnits
+	return &out
 }
 
 func batchWritePutItems(ctx context.Context, api batchWriteAPI, tableName string, items []dtypes.ItemJSON) (written, unprocessed, failed int, err error) {

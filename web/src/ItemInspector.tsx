@@ -20,6 +20,7 @@ interface Props {
   onClose: () => void;
   onChanged: () => void;
   onDeleted: () => void;
+  onClone?: (item: ItemJSON) => void;
 }
 
 export function ItemInspector({
@@ -32,6 +33,7 @@ export function ItemInspector({
   onClose,
   onChanged,
   onDeleted,
+  onClone,
 }: Props) {
   const pk = table?.keySchema.find((k) => k.keyType === "HASH")?.attributeName;
   const sk = table?.keySchema.find((k) => k.keyType === "RANGE")?.attributeName;
@@ -108,15 +110,28 @@ export function ItemInspector({
           <h2>Item</h2>
           <div style={{ display: "flex", gap: 8 }}>
             {!editMode && (
-              <button
-                type="button"
-                className="btn"
-                disabled={readOnly}
-                title={readOnly ? "Read-only lock is ON" : "Edit item"}
-                onClick={() => setEditMode(true)}
-              >
-                Edit
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={readOnly}
+                  title={readOnly ? "Read-only lock is ON" : "Edit item"}
+                  onClick={() => setEditMode(true)}
+                >
+                  Edit
+                </button>
+                {onClone && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={readOnly}
+                    title={readOnly ? "Read-only lock is ON" : "Clone as new item"}
+                    onClick={() => onClone(item)}
+                  >
+                    Clone
+                  </button>
+                )}
+              </>
             )}
             <button
               type="button"

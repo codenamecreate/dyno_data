@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { putItem } from "./api";
 import type { ItemJSON } from "./dynamoJson";
 import { emptyItemFromSchema, parseDynamoItemJSON } from "./itemEdit";
@@ -12,9 +12,20 @@ interface Props {
   connection: ConnectionSpec;
   readOnly: boolean;
   onCreated: () => void;
+  initialItem?: ItemJSON;
+  title?: string;
 }
 
-export function CreateItemModal({ open, onClose, table, connection, readOnly, onCreated }: Props) {
+export function CreateItemModal({
+  open,
+  onClose,
+  table,
+  connection,
+  readOnly,
+  onCreated,
+  initialItem,
+  title,
+}: Props) {
   const pk = table.keySchema.find((k) => k.keyType === "HASH")?.attributeName;
   const sk = table.keySchema.find((k) => k.keyType === "RANGE")?.attributeName;
   const pkType = table.attributeDefinitions.find((a) => a.attributeName === pk)?.attributeType;
@@ -24,6 +35,21 @@ export function CreateItemModal({ open, onClose, table, connection, readOnly, on
   const [item, setItem] = useState<ItemJSON>(() => emptyItemFromSchema(pk, pkType, sk, skType));
   const [raw, setRaw] = useState(() => JSON.stringify(emptyItemFromSchema(pk, pkType, sk, skType), null, 2));
   const [onlyIfNotExists, setOnlyIfNotExists] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+    let seed = initialItem
+      ? structuredClone(initialItem)
+      : emptyItemFromSchema(pk, pkType, sk, skType);
+    if (initialItem) {
+      seed = { ...seed, ...emptyItemFromSchema(pk, pkType, sk, skType) };
+    }
+    setItem(seed);
+    setRaw(JSON.stringify(seed, null, 2));
+    setOnlyIfNotExists(true);
+    setError(null);
+    setTab("structured");
+  }, [open, initialItem, pk, pkType, sk, skType]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,7 +93,7 @@ export function CreateItemModal({ open, onClose, table, connection, readOnly, on
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
       <div className="drawer inspector-drawer" onClick={(e) => e.stopPropagation()} role="dialog">
         <header className="inspector-header">
-          <h2>New item</h2>
+          <h2>{title ?? (initialItem ? "Clone item" : "New item")}</h2>
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             Close
           </button>
