@@ -3,6 +3,8 @@ import type {
   ConnectionTestResult,
   DeleteItemRequest,
   ImportItemsRequest,
+  BatchDeleteRequest,
+  BatchDeleteResult,
   ImportResult,
   ListTablesPage,
   MutationResult,
@@ -165,6 +167,19 @@ export async function deleteItem(
   del: DeleteItemRequest,
 ): Promise<MutationResult> {
   const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/delete`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({ connection, delete: del }),
+  });
+  return parseJSON(res);
+}
+
+export async function batchDeleteItems(
+  connection: ConnectionSpec,
+  tableName: string,
+  del: BatchDeleteRequest,
+): Promise<BatchDeleteResult> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/batch-delete`, {
     method: "POST",
     headers: apiHeaders(connection),
     body: JSON.stringify({ connection, delete: del }),

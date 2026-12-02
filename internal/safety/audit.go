@@ -15,9 +15,22 @@ func LogMutation(
 	local bool,
 	start time.Time,
 ) {
+	LogMutationCount(op, tableName, spec, local, start, 1)
+}
+
+// LogMutationCount is like LogMutation but includes an item count (e.g. batch delete).
+func LogMutationCount(
+	op string,
+	tableName string,
+	spec awsinternal.ConnectionSpec,
+	local bool,
+	start time.Time,
+	count int,
+) {
 	attrs := []any{
 		"op", op,
 		"table", tableName,
+		"count", count,
 		"mode", string(spec.Mode),
 		"region", spec.Region,
 		"local", local,

@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 import { fetchProfiles, testConnection, SSOAuthError } from "./api";
+import {
+  loadEnvironmentTag,
+  saveEnvironmentTag,
+  type EnvironmentTag,
+} from "./environment";
 import type { ConnectionSpec, ConnectionTestResult, ProfileSummary } from "./types";
 
 const PRESETS = {
@@ -37,11 +42,13 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [environmentTag, setEnvironmentTag] = useState<EnvironmentTag>("auto");
 
   useEffect(() => {
     if (open) {
       setDraft(connection);
       setTab(connection.mode);
+      setEnvironmentTag(loadEnvironmentTag(connection));
       fetchProfiles()
         .then(setProfiles)
         .catch(() => setProfiles([]));
@@ -62,6 +69,7 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
           ? `Connected to local endpoint (${result.tableCount ?? 0} tables visible).`
           : `AWS account ${result.accountId ?? "—"} (${result.arn ?? result.source})`,
       });
+      saveEnvironmentTag(spec, environmentTag);
       onConnect(spec, result);
     } catch (e) {
       if (e instanceof SSOAuthError) {
@@ -103,6 +111,23 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
               {m === "profile" ? "AWS Profile" : m === "credentials" ? "Keys" : "Local"}
             </button>
           ))}
+        </div>
+
+        <div className="field">
+          <label htmlFor="env-tag">Environment label</label>
+          <select
+            id="env-tag"
+            value={environmentTag}
+            onChange={(e) => setEnvironmentTag(e.target.value as EnvironmentTag)}
+          >
+            <option value="auto">Auto-detect</option>
+            <option value="local">Local</option>
+            <option value="staging">Staging / Dev</option>
+            <option value="production">Production</option>
+          </select>
+          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "6px 0 0" }}>
+            Controls the colour-coded environment banner (saved per connection in localStorage).
+          </p>
         </div>
 
         <div className="field">

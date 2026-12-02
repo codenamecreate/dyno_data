@@ -51,6 +51,54 @@ func TestChunkItemsOver25(t *testing.T) {
 	}
 }
 
+func TestBatchDeleteChunksOver25(t *testing.T) {
+	fake := &fakeBatchWriter{}
+	keys := make([]dtypes.ItemJSON, 30)
+	for i := range keys {
+		keys[i] = dtypes.ItemJSON{"id": {"S": []byte(`"x"`)}}
+	}
+	deleted, unproc, _, err := batchWriteDeleteItems(context.Background(), fake, "t", keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 30 {
+		t.Fatalf("deleted %d want 30, calls %d", deleted, fake.calls)
+	}
+	if unproc != 0 {
+		t.Fatalf("unprocessed %d", unproc)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("calls %d want 2", fake.calls)
+	}
+}
+
+func TestBatchDeleteRetriesUnprocessed(t *testing.T) {
+	fake := &fakeBatchWriter{
+		unprocessed: map[int][]types.WriteRequest{
+			1: {{DeleteRequest: &types.DeleteRequest{Key: map[string]types.AttributeValue{
+				"id": &types.AttributeValueMemberS{Value: "a"},
+			}}}},
+		},
+	}
+	keys := []dtypes.ItemJSON{
+		{"id": {"S": []byte(`"a"`)}},
+		{"id": {"S": []byte(`"b"`)}},
+	}
+	deleted, unproc, _, err := batchWriteDeleteItems(context.Background(), fake, "t", keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 2 {
+		t.Fatalf("deleted %d want 2", deleted)
+	}
+	if unproc != 0 {
+		t.Fatalf("unprocessed %d", unproc)
+	}
+	if fake.calls < 2 {
+		t.Fatalf("expected retry, calls=%d", fake.calls)
+	}
+}
+
 func TestBatchWriteRetriesUnprocessed(t *testing.T) {
 	fake := &fakeBatchWriter{
 		unprocessed: map[int][]types.WriteRequest{

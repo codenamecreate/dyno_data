@@ -62,6 +62,10 @@ func (m *mockTableAPI) ImportItems(ctx context.Context, tableName string, in ddb
 	return &ddb.ImportResult{ImportedCount: len(in.Items), DurationMs: 1}, nil
 }
 
+func (m *mockTableAPI) BatchDeleteItems(ctx context.Context, tableName string, in ddb.BatchDeleteItemsInput) (*ddb.BatchDeleteResult, error) {
+	return &ddb.BatchDeleteResult{DeletedCount: len(in.Keys), DurationMs: 1}, nil
+}
+
 type mockFactory struct {
 	client TableAPI
 	local  bool
@@ -290,6 +294,66 @@ func TestDeleteItemHandler(t *testing.T) {
 	h.DeleteItem(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchDeleteReadOnlyForbidden(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":     "local",
+			"region":   "us-east-1",
+			"readOnly": true,
+		},
+		"delete": map[string]any{
+			"keys": []map[string]any{
+				{"id": map[string]any{"S": "a"}},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/batch-delete", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.BatchDeleteItems(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchDeleteOK(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{"mode": "local", "region": "us-east-1"},
+		"delete": map[string]any{
+			"keys": []map[string]any{
+				{"id": map[string]any{"S": "a"}},
+				{"id": map[string]any{"S": "b"}},
+			},
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables/t/items/batch-delete", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("name", "t")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	h.BatchDeleteItems(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	var result ddb.BatchDeleteResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedCount != 2 {
+		t.Fatalf("deleted %d want 2", result.DeletedCount)
 	}
 }
 
