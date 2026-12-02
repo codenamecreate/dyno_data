@@ -1,0 +1,57 @@
+version: 2
+
+project_name: dyno_data
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: dyno_data
+    main: ./cmd/dyno_data
+    binary: dyno_data
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+      - -X=github.com/codenamecreate/dyno_data/internal/api.ServerVersion={{.Version}}
+      - -X=main.buildCommit={{.ShortCommit}}
+      - -X=main.buildDate={{.Date}}
+
+archives:
+  - id: default
+    name_template: dyno_data_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - artifacts: archive
+
+changelog:
+  disable: true
+
+release:
+  github:
+    owner: codenamecreate
+    name: dyno_data

@@ -1,0 +1,79 @@
+name: Homebrew Bump
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew tap token
+        id: gate
+        run: |
+          if [[ -z "${{ secrets.HOMEBREW_TAP_TOKEN }}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew formula bump (expected until codenamecreate/homebrew-tap is wired)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+
+      - name: Resolve release tag
+        if: steps.gate.outputs.enabled == 'true'
+        id: rel
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download checksums.txt
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ steps.rel.outputs.tag }}" --repo "${{ github.repository }}" --pattern 'checksums.txt' -D /tmp/dyno-release
+
+      - name: Render formula
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          chmod +x scripts/render-homebrew-formula.sh
+          scripts/render-homebrew-formula.sh "${{ steps.rel.outputs.tag }}" /tmp/dyno-release/checksums.txt /tmp/dyno_data.rb
+
+      - name: Open PR to homebrew-tap
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          TAG="${{ steps.rel.outputs.tag }}"
+          VERSION="${TAG#v}"
+          BRANCH="dyno-data-${VERSION}"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/codenamecreate/homebrew-tap.git" /tmp/homebrew-tap
+          cd /tmp/homebrew-tap
+          git checkout -b "$BRANCH"
+          mkdir -p Formula
+          cp /tmp/dyno_data.rb Formula/dyno_data.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/dyno_data.rb
+          git commit -m "dyno_data ${VERSION}"
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --title "dyno_data ${VERSION}" \
+            --body "Automated formula bump for ${TAG}." \
+            --base main \
+            --head "$BRANCH"

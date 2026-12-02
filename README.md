@@ -2,7 +2,7 @@
 
 **dyno_data** is a free, open-source browser for [Amazon DynamoDB](https://aws.amazon.com/dynamodb/). Connect with AWS credentials or SSO, explore tables and indexes, run queries and scans, and edit items with type-aware attribute handling.
 
-> **Status:** Phase 1 Milestone 1.1 — Go API + React UI + Docker Compose for connectivity and table exploration. Query/scan and item editing ship in Milestones 1.2–1.3 ([roadmap](docs/PLAN.md)).
+> **Status:** Phase 3 adds native installs (Homebrew, winget, GitHub Releases) alongside Docker ([roadmap](docs/PLAN.md)).
 
 ## Features (planned)
 
@@ -20,7 +20,7 @@
 | [docs/RELEASING.md](docs/RELEASING.md) | SemVer, Docker multi-arch, Homebrew, winget, signing |
 | [docs/examples/docker-compose.yml](docs/examples/docker-compose.yml) | LocalStack + DynamoDB Local reference stack |
 
-## Quick start (local emulation)
+## Quick start (Docker)
 
 Prerequisites: [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2.
 
@@ -45,14 +45,47 @@ docker run --rm -p 8080:8080 \
   ghcr.io/codenamecreate/dyno_data:latest
 ```
 
-(Image publishing begins with the first application release; see [RELEASING.md](docs/RELEASING.md).)
+Published images: `ghcr.io/codenamecreate/dyno_data:latest` (see [RELEASING.md](docs/RELEASING.md)).
+
+## Native install
+
+Run **dyno_data** without Docker using the same embedded API + UI binary.
+
+### macOS & Linux (Homebrew)
+
+```bash
+brew tap codenamecreate/tap
+brew install dyno_data
+dyno_data serve --open
+```
+
+### Windows (winget)
+
+```powershell
+winget install CodenameCreate.DynoData
+dyno_data serve
+```
+
+(`--open` opens your default browser on macOS, Linux, and Windows once the listener is ready.)
+
+### GitHub Releases (all platforms)
+
+1. Open [Releases](https://github.com/codenamecreate/dyno_data/releases) and download the archive for your OS/arch (`dyno_data_X.Y.Z_<os>_<arch>.tar.gz` or `.zip` on Windows).
+2. Verify the SHA-256 in `checksums.txt` from the same release.
+3. Extract and run:
+
+   ```bash
+   ./dyno_data serve --open
+   ```
+
+Native builds listen on **`127.0.0.1:8080`** by default (override with `--addr` or `DYNO_DATA_ADDR`). Docker continues to use `0.0.0.0:8080` via `DYNO_DATA_ADDR` in the image.
 
 ## Architecture (summary)
 
 - **SPA** (React + TypeScript) for the UI.
 - **Go API server** using AWS SDK for Go v2 — one binary embedded with the UI for Docker and future native installs on macOS, Windows, and Linux.
-- **Phase 1:** Docker image as the primary distribution for developers.
-- **Later:** Homebrew (macOS & Linux) and **winget** (Windows) via automated release pipelines.
+- **Docker** for repeatable local and CI environments.
+- **Native:** Homebrew (macOS & Linux), **winget** (Windows), and GitHub Release binaries—automated on version tags.
 
 Full detail, trade-offs, and milestones: **[docs/PLAN.md](docs/PLAN.md)**.
 

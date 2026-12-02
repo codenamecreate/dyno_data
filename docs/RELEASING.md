@@ -10,7 +10,7 @@ This document defines versioning, branching, changelog expectations, GitHub Rele
   - **PATCH:** backwards-compatible fixes.
 - Pre-1.0.0 releases may ship as `0.y.z` while the Docker MVP stabilizes.
 - **Git tags:** `v1.2.3` (always prefixed with `v`).
-- **Container tags:** `1.2.3`, `1.2`, `1`, and `latest` (see below).
+- **Container tags:** `1.2.3`, `1.2`, `1`, and `latest` (on tag builds).
 
 ## Branching and tagging
 
@@ -23,13 +23,12 @@ This document defines versioning, branching, changelog expectations, GitHub Rele
 **Release flow**
 
 1. Merge features to `main` with updated [CHANGELOG.md](../CHANGELOG.md) (Keep a Changelog format).
-2. Create GitHub Release from tag `vX.Y.Z` on `main`.
-3. CI workflows triggered by `push: tags: ['v*']` build artifacts and publish.
+2. Create and push Git tag `vX.Y.Z` on `main`.
+3. CI workflows build artifacts and publish automatically.
 
 ```bash
-# Maintainer-local (CI is source of truth for artifacts)
 git checkout main && git pull
-# Update CHANGELOG.md for X.Y.Z
+# Move CHANGELOG [Unreleased] into ## [X.Y.Z]
 git commit -m "chore: prepare release vX.Y.Z"
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin main vX.Y.Z
@@ -41,232 +40,139 @@ Maintain **CHANGELOG.md** at the repository root using [Keep a Changelog](https:
 
 Unreleased work stays under `## [Unreleased]` until tag day.
 
-## GitHub Releases
+## GitHub Releases (native binaries)
 
-Each release should include:
+Workflow: [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 
-- **Title:** `vX.Y.Z` or human-friendly name + version.
-- **Body:** Changelog section for that version + highlights.
-- **Assets:**
-  - `checksums.txt` (SHA-256 for all binaries)
-  - Per-platform archives: `dyno_data_X.Y.Z_darwin_arm64.tar.gz`, `..._windows_amd64.zip`, etc.
-  - Optional: `sbom.spdx.json` (generated in CI)
-  - **Attestation / provenance** (see Docker section)
+**Triggers**
 
-Use GitHub’s auto-generated release notes as a supplement, not a replacement for CHANGELOG.md.
+- `push` to tags matching `v*`
+- `workflow_dispatch` with optional `dry_run` (runs GoReleaser `--snapshot --clean` without publishing)
+
+**Steps (summary)**
+
+1. Build `web/` and copy `web/dist` → `embed/dist`.
+2. `go vet ./...` and `go test ./...`.
+3. [GoReleaser v2](https://goreleaser.com/) (`.goreleaser.yaml`) cross-builds static binaries (`CGO_ENABLED=0`) for:
+
+   | GOOS | GOARCH |
+   |------|--------|
+   | darwin | arm64, amd64 |
+   | linux | arm64, amd64 |
+   | windows | amd64 |
+
+4. Publishes archives named `dyno_data_{{version}}_{{os}}_{{arch}}` (`.tar.gz` on macOS/Linux, `.zip` on Windows) including `LICENSE` and `README.md`.
+5. Attaches `checksums.txt` (SHA-256) and SPDX SBOMs per archive.
+6. On tag push, [attests build provenance](https://github.com/actions/attest-build-provenance) for release binaries under `dist/`.
+
+**Link-time metadata**
+
+GoReleaser injects:
+
+- `internal/api.ServerVersion` → release version (also returned by `/api/health` and `dyno_data version`).
+- `main.buildCommit` → short Git commit.
+- `main.buildDate` → build timestamp.
 
 ## Docker image release pipeline
 
-### Registry targets
+Workflow: [`.github/workflows/docker-release.yml`](../.github/workflows/docker-release.yml)
 
-- **Primary:** GitHub Container Registry — `ghcr.io/codenamecreate/dyno_data`
-- **Optional mirror:** Docker Hub — `codenamecreate/dyno_data`
+**Registry:** `ghcr.io/codenamecreate/dyno_data`
 
-### Multi-architecture builds
+**Triggers:** tag `v*` and `workflow_dispatch`.
 
-Build **`linux/amd64`** and **`linux/arm64`** with `docker buildx` in GitHub Actions on tag push.
+**Image tags (semver):** `X.Y.Z`, `X.Y`, `X`, and `latest` on tag builds.
 
-**Tagging strategy**
+Multi-arch `linux/amd64` and `linux/arm64` via Buildx, with **provenance** and **SBOM** enabled.
 
-| Tag | When |
-|-----|------|
-| `X.Y.Z` | Exact release |
-| `X.Y` | Latest patch in minor line |
-| `X` | Latest minor in major line (after 1.0) |
-| `latest` | Latest stable on `main` release |
-| `sha-<short>` | Every `main` build (optional, for pinning) |
-
-### Example workflow sketch
-
-```yaml
-# .github/workflows/docker-release.yml (to be added with Dockerfile)
-on:
-  push:
-    tags: ['v*']
-permissions:
-  contents: read
-  packages: write
-  id-token: write   # provenance
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/codenamecreate/dyno_data:${{ github.ref_name }}
-            ghcr.io/codenamecreate/dyno_data:latest
-          provenance: true
-          sbom: true
-```
-
-### SBOM and provenance
-
-- Enable **build provenance** and **SBOM** via BuildKit / `docker/build-push-action` (as above).
-- Store SPDX JSON as a release artifact for compliance-minded users.
-- Document how to verify: `cosign verify` / GitHub attestation API (when policy is finalized).
-
-## Native cross-platform releases
-
-### Build matrix (Go)
-
-| OS | Arch | Artifact |
-|----|------|----------|
-| darwin | arm64, amd64 | `.tar.gz` with `dyno_data` binary + LICENSE |
-| linux | arm64, amd64 | `.tar.gz` |
-| windows | amd64 | `.zip` |
-
-**CI job (outline):** `go test ./...` → cross-compile with `GOOS`/`GOARCH` → archive → upload to GitHub Release → generate `checksums.txt`.
-
-### Code signing and notarization
-
-| Platform | Requirement |
-|----------|-------------|
-| **macOS** | Sign with Developer ID Application certificate; **notarize** with `notarytool`; staple ticket. CI secrets: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. |
-| **Windows** | **Authenticode** sign `.exe` with OV/EV cert; timestamp server. Secret: `WINDOWS_SIGNING_CERT` (or Azure Trusted Signing). |
-| **Linux** | GPG-sign release manifests and checksums; optional `.deb`/`.rpm` with distro keys later. |
-
-Unsigned nightly builds may be published as pre-releases until certificates are configured.
-
-### Checksums
-
-```bash
-sha256sum dist/* > checksums.txt
-```
-
-Publish `checksums.txt` on every release. Package manager automation should verify checksums before uploading.
+The runtime image sets `ENV DYNO_DATA_ADDR=0.0.0.0:8080` so the API binds on all interfaces inside the container (see [deploy/docker/Dockerfile](../deploy/docker/Dockerfile)).
 
 ## Homebrew (macOS & Linux)
 
-### Tap repository
+Workflow: [`.github/workflows/homebrew-bump.yml`](../.github/workflows/homebrew-bump.yml)
 
-Host formulae in **`codenamecreate/homebrew-tap`** (separate repo).
+**Triggers:** GitHub Release `published`, or `workflow_dispatch` with `tag` input.
 
-**Layout**
+**Tap repo:** `codenamecreate/homebrew-tap` → `Formula/dyno_data.rb`
 
-```text
-homebrew-tap/
-├── Formula/
-│   └── dyno_data.rb          # macOS + Linux CLI binary
-└── README.md
-```
+When `HOMEBREW_TAP_TOKEN` is **not** set, the workflow logs a skip message and exits **success** (releases are not blocked).
 
-**Formula pattern (binary release)**
+When set:
 
-- `url` → GitHub release tarball for the current version.
-- `sha256` → from release checksums.
-- `license` → `MIT`
-- `depends_on` → none (static Go binary) or `openssl@3` only if linking changes.
-- On Apple Silicon and Intel, use `on_macos` / `on_linux` blocks or separate bottle URLs when using `brew fetch --force`.
+1. Downloads `checksums.txt` from the GitHub Release.
+2. Renders `Formula/dyno_data.rb` via [`scripts/render-homebrew-formula.sh`](../scripts/render-homebrew-formula.sh) and [`packaging/homebrew/dyno_data.rb.tmpl`](../packaging/homebrew/dyno_data.rb.tmpl) (`on_macos` / `on_linux` arm64 and Intel tarballs, MIT licence, `dyno_data version` test).
+3. Opens a PR against `codenamecreate/homebrew-tap`.
 
-**Linux Homebrew:** Same formula with Linux bottles or source-less binary install from GitHub releases (`brew install dyno_data` on Linuxbrew).
-
-### Automated bump on release
-
-GitHub Action in **dyno_data** (on tag):
-
-1. Download release tarball and compute SHA256 (or read from `checksums.txt`).
-2. Open PR to `codenamecreate/homebrew-tap` updating `dyno_data.rb` `url`, `version`, `sha256`.
-3. Use a PAT or GitHub App token with `contents: write` on the tap repo.
-
-Alternative: [homebrew-release-action](https://github.com/marketplace/actions/homebrew-update) or custom `brew bump-formula-pr` in a macOS runner.
-
-**Install instructions (user-facing)**
+**User install**
 
 ```bash
 brew tap codenamecreate/tap
 brew install dyno_data
-dyno_data serve
+dyno_data serve --open
 ```
 
 ## winget (Windows)
 
-### Manifest location
+Workflow: [`.github/workflows/winget-submit.yml`](../.github/workflows/winget-submit.yml)
 
-Submit to **[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)** under:
+**Package ID:** `CodenameCreate.DynoData` (adjust in `packaging/winget/` on first community review if needed).
 
-`manifests/c/Coalesce/dyno_data/` (publisher folder naming per winget conventions — align with legal entity name).
+**Triggers:** GitHub Release `published`, or `workflow_dispatch` with `tag` input.
 
-### Tooling
+When `WINGET_SUBMIT_TOKEN` is **not** set, the workflow logs a skip message and exits **success**.
 
-- **[wingetcreate](https://github.com/microsoft/winget-create)** CLI to bootstrap manifests.
-- Validate locally: `winget validate --manifest <path>`.
+When set:
 
-**Manifest trio**
+1. Downloads `checksums.txt` from the release.
+2. Renders portable-zip manifests via [`scripts/render-winget-manifests.sh`](../scripts/render-winget-manifests.sh) from [`packaging/winget/`](../packaging/winget/).
+3. Opens a PR against `microsoft/winget-pkgs` under `manifests/c/CodenameCreate/DynoData/<version>/`.
 
-- `<version>/Coalesce.DynoData.installer.yaml`
-- `<version>/Coalesce.DynoData.locale.en-US.yaml`
-- `Coalesce.DynoData.yaml` (versioned manifest index)
-
-**Installer type:** `zip` portable or `exe` if an installer is shipped (preferred: portable zip with single `dyno_data.exe`).
-
-### Automated submission
-
-On release tag, GitHub Action:
-
-1. Run `wingetcreate update Coalesce.DynoData -v X.Y.Z -u <release-url> -s <sha256>`.
-2. Fork `winget-pkgs`, branch, open PR via `gh pr create` (bot account or maintainer PAT).
-
-Winget PRs are human-reviewed by the community; expect latency of days, not minutes.
+Manifests are compatible with [`wingetcreate`](https://github.com/microsoft/winget-create) validation (`winget validate --manifest <dir>`).
 
 **User install**
 
 ```powershell
-winget install Coalesce.DynoData
+winget install CodenameCreate.DynoData
+dyno_data.exe serve
 ```
 
-(Exact package ID finalized at first submission.)
+## Required GitHub secrets
 
-## Release checklist
+| Secret | Used by | Purpose |
+|--------|---------|---------|
+| `GITHUB_TOKEN` | All workflows | Packages, releases (built-in). |
+| `HOMEBREW_TAP_TOKEN` | `homebrew-bump.yml` | PAT with `contents: write` on `codenamecreate/homebrew-tap`. |
+| `WINGET_SUBMIT_TOKEN` | `winget-submit.yml` | PAT with fork/PR access for `microsoft/winget-pkgs`. |
 
-### Pre-release
+Optional later (not wired in Phase 3): Apple notarization, Windows Authenticode signing.
 
-- [ ] All blocking issues for milestone closed
-- [ ] `CHANGELOG.md` updated; version bumped in code (`cmd/dyno_data/version.go` or ldflags)
-- [ ] Integration tests green on `main`
-- [ ] Security scan (Dependabot, `govulncheck`, `npm audit`) reviewed
+## First release checklist (`v0.1.0`)
 
-### Tag and build
+1. Ensure `main` is green (`CI` workflow: `test-and-build` and `docker`).
+2. Finalize [CHANGELOG.md](../CHANGELOG.md): move `[Unreleased]` entries under `## [0.1.0] - YYYY-MM-DD`.
+3. Merge the release-prep PR to `main`.
+4. Create tap repo `codenamecreate/homebrew-tap` (if not exists) with `main` branch and empty `Formula/` layout.
+5. Add org/repo secrets `HOMEBREW_TAP_TOKEN` and `WINGET_SUBMIT_TOKEN` when ready for automated package-manager PRs (optional for the first tag).
+6. Tag and push:
 
-- [ ] Tag `vX.Y.Z` pushed
-- [ ] GitHub Release created with notes
-- [ ] Multi-arch Docker image pushed to GHCR (+ Docker Hub if applicable)
-- [ ] Native binaries attached with `checksums.txt`
-- [ ] SBOM / provenance published
+   ```bash
+   git tag -a v0.1.0 -m "Release v0.1.0"
+   git push origin v0.1.0
+   ```
 
-### Distribution
+7. Confirm workflows: `Release`, `Docker Release` complete; GitHub Release contains binaries + `checksums.txt`.
+8. After release publishes, `Homebrew Bump` and `Winget Submit` run (or skip gracefully without tokens).
+9. Smoke test: `docker pull ghcr.io/codenamecreate/dyno_data:0.1.0`, download a native archive, `dyno_data serve --open`.
 
-- [ ] Homebrew tap PR merged
-- [ ] winget-pkgs PR opened (and tracked)
-- [ ] README install section updated if commands changed
-
-### Post-release
-
-- [ ] Verify `docker pull ghcr.io/codenamecreate/dyno_data:X.Y.Z`
-- [ ] Smoke test: `brew install` / `winget install` on clean VMs
-- [ ] Announcement (discussions / social) if applicable
-
-## CI overview (planned workflows)
+## CI overview
 
 | Workflow | Trigger | Output |
 |----------|---------|--------|
-| `ci.yml` | PR, push to `main` | test, lint, build web, build go |
-| `docker-release.yml` | Tag `v*` | Multi-arch image + attestations |
-| `release.yml` | Tag `v*` | GitHub Release binaries + checksums + SBOM |
-| `homebrew-bump.yml` | Tag `v*` | PR to tap repo |
-| `winget-submit.yml` | Tag `v*` | PR to winget-pkgs |
-
-Secrets required (org-level): Apple signing, Windows signing, `HOMEBREW_TAP_TOKEN`, `WINGET_SUBMIT_TOKEN`.
+| `ci.yml` | PR / push `main`, `cursor/**` | test, vet, web build, go build, Docker build |
+| `release.yml` | Tag `v*`, manual dry-run | GitHub Release binaries, checksums, SBOM, attestation |
+| `docker-release.yml` | Tag `v*`, manual | Multi-arch GHCR image + provenance/SBOM |
+| `homebrew-bump.yml` | Release published, manual | PR to tap (if token set) |
+| `winget-submit.yml` | Release published, manual | PR to winget-pkgs (if token set) |
 
 ## Related documents
 
