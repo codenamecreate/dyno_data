@@ -17,6 +17,7 @@ const (
 	ModeProfile     ConnectionMode = "profile"
 	ModeCredentials ConnectionMode = "credentials"
 	ModeLocal       ConnectionMode = "local"
+	ModeEnv         ConnectionMode = "env"
 )
 
 // ConnectionSpec is the client-provided connection context (POST body only — never query strings).
@@ -58,6 +59,20 @@ func LoadAWSConfig(ctx context.Context, spec ConnectionSpec) (aws.Config, error)
 			return aws.Config{}, ClassifyConfigError(profile, err)
 		}
 		return cfg, nil
+
+	case ModeEnv:
+		ak := os.Getenv("AWS_ACCESS_KEY_ID")
+		sk := os.Getenv("AWS_SECRET_ACCESS_KEY")
+		if ak == "" || sk == "" {
+			return aws.Config{}, fmt.Errorf("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set for env credentials mode")
+		}
+		st := os.Getenv("AWS_SESSION_TOKEN")
+		creds := credentials.NewStaticCredentialsProvider(ak, sk, st)
+		opts := []func(*awscfg.LoadOptions) error{
+			awscfg.WithCredentialsProvider(creds),
+			awscfg.WithRegion(region),
+		}
+		return awscfg.LoadDefaultConfig(ctx, opts...)
 
 	case ModeCredentials:
 		if spec.AccessKeyID == "" || spec.SecretAccessKey == "" {

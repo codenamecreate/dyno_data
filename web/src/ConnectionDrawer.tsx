@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchProfiles, testConnection, SSOAuthError } from "./api";
+import { SSOLoginPanel } from "./SSOLoginPanel";
 import {
   loadEnvironmentTag,
   saveEnvironmentTag,
@@ -29,31 +30,56 @@ const AWS_REGIONS = [
   "ap-northeast-1",
 ];
 
+interface DefaultsInfo {
+  localEndpoint?: string;
+  region?: string;
+  hasEnvCredentials?: boolean;
+  hasSessionToken?: boolean;
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
   connection: ConnectionSpec;
   onConnect: (spec: ConnectionSpec, test: ConnectionTestResult | null) => void;
+  ssoProfileHint?: string;
 }
 
-export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props) {
+export function ConnectionDrawer({ open, onClose, connection, onConnect, ssoProfileHint }: Props) {
   const [tab, setTab] = useState<ConnectionSpec["mode"]>(connection.mode);
   const [draft, setDraft] = useState<ConnectionSpec>(connection);
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
+  const [defaults, setDefaults] = useState<DefaultsInfo>({});
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [environmentTag, setEnvironmentTag] = useState<EnvironmentTag>("auto");
+  const [ssoProfile, setSsoProfile] = useState<string | null>(null);
+  const [manualSSO, setManualSSO] = useState(false);
+  const [manualSsoStarted, setManualSsoStarted] = useState(false);
+  const [manualStartUrl, setManualStartUrl] = useState("");
+  const [manualSsoRegion, setManualSsoRegion] = useState("us-east-1");
 
   useEffect(() => {
     if (open) {
       setDraft(connection);
       setTab(connection.mode);
       setEnvironmentTag(loadEnvironmentTag(connection));
+      setSsoProfile(null);
+      setManualSSO(false);
+      setManualSsoStarted(false);
+      if (ssoProfileHint) {
+        setDraft((d) => ({ ...d, profile: ssoProfileHint }));
+        setTab("profile");
+      }
       fetchProfiles()
         .then(setProfiles)
         .catch(() => setProfiles([]));
+      fetch("/api/defaults")
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((d: DefaultsInfo) => setDefaults(d))
+        .catch(() => setDefaults({}));
     }
-  }, [open, connection]);
+  }, [open, connection, ssoProfileHint]);
 
   if (!open) return null;
 
@@ -75,7 +101,7 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
       if (e instanceof SSOAuthError) {
         setMessage({
           kind: "error",
-          text: `${e.message}\nRun: ${e.remediation}`,
+          text: `${e.message}\nSign in with AWS SSO below or run: ${e.remediation}`,
         });
       } else {
         setMessage({ kind: "error", text: e instanceof Error ? e.message : String(e) });
@@ -96,19 +122,31 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
     setTab("local");
   }
 
+  const tabs: ConnectionSpec["mode"][] = defaults.hasEnvCredentials
+    ? ["profile", "credentials", "env", "local"]
+    : ["profile", "credentials", "local"];
+
+  const selectedSso = profiles.find((p) => p.name === draft.profile && p.sso);
+
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
       <div className="drawer" onClick={(e) => e.stopPropagation()} role="dialog">
         <h2>Connection</h2>
         <div className="tabs">
-          {(["profile", "credentials", "local"] as const).map((m) => (
+          {tabs.map((m) => (
             <button
               key={m}
               type="button"
               className={tab === m ? "active" : ""}
               onClick={() => setTab(m)}
             >
-              {m === "profile" ? "AWS Profile" : m === "credentials" ? "Keys" : "Local"}
+              {m === "profile"
+                ? "AWS Profile"
+                : m === "credentials"
+                  ? "Keys"
+                  : m === "env"
+                    ? "Environment"
+                    : "Local"}
             </button>
           ))}
         </div>
@@ -146,37 +184,77 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
         </div>
 
         {tab === "profile" && (
-          <div className="field">
-            <label htmlFor="profile">Profile</label>
-            <select
-              id="profile"
-              value={draft.profile ?? ""}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  profile: e.target.value,
-                  region:
-                    profiles.find((p) => p.name === e.target.value)?.region ?? draft.region,
-                })
-              }
-            >
-              <option value="">Select profile…</option>
-              {profiles.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name}
-                  {p.isDefault ? " (default)" : ""}
-                  {p.sso ? " · SSO" : ""}
-                </option>
-              ))}
-            </select>
-            {profiles
-              .filter((p) => p.name === draft.profile && p.sso)
-              .map((p) => (
-                <span key={p.name} className="sso-tag">
-                  SSO
-                </span>
-              ))}
-          </div>
+          <>
+            <div className="field">
+              <label htmlFor="profile">Profile</label>
+              <select
+                id="profile"
+                value={draft.profile ?? ""}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    profile: e.target.value,
+                    region:
+                      profiles.find((p) => p.name === e.target.value)?.region ?? draft.region,
+                  })
+                }
+              >
+                <option value="">Select profile…</option>
+                {profiles.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                    {p.isDefault ? " (default)" : ""}
+                    {p.sso ? " · SSO" : ""}
+                  </option>
+                ))}
+              </select>
+              {selectedSso && (
+                <div className="sso-actions">
+                  <span className="sso-tag">SSO</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setSsoProfile(draft.profile ?? null)}
+                  >
+                    Sign in with AWS SSO
+                  </button>
+                </div>
+              )}
+            </div>
+            {ssoProfile && (
+              <SSOLoginPanel
+                profile={ssoProfile}
+                connectionRegion={draft.region}
+                onClose={() => setSsoProfile(null)}
+                requireAccountPick={false}
+                onConnected={(spec) => {
+                  const next = { ...spec, region: draft.region };
+                  setDraft(next);
+                  setSsoProfile(null);
+                  void (async () => {
+                    try {
+                      const result = await testConnection(next);
+                      onConnect(next, result);
+                    } catch (e) {
+                      setMessage({
+                        kind: "error",
+                        text: e instanceof Error ? e.message : String(e),
+                      });
+                    }
+                  })();
+                }}
+              />
+            )}
+          </>
+        )}
+
+        {tab === "env" && (
+          <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
+            Use container environment variables{" "}
+            <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code>
+            {defaults.hasSessionToken ? " (with optional AWS_SESSION_TOKEN)" : ""}. Values are never
+            sent to the browser — the API server reads them from its environment.
+          </p>
         )}
 
         {tab === "credentials" && (
@@ -238,6 +316,83 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
           </>
         )}
 
+        <details className="manual-sso" style={{ marginTop: 12 }}>
+          <summary>Manual AWS SSO (no ~/.aws/config)</summary>
+          {!manualSSO ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ marginTop: 8 }}
+              onClick={() => setManualSSO(true)}
+            >
+              Enter SSO Start URL &amp; region
+            </button>
+          ) : (
+            <>
+              <div className="field">
+                <label htmlFor="sso-url">SSO Start URL</label>
+                <input
+                  id="sso-url"
+                  value={manualStartUrl}
+                  onChange={(e) => setManualStartUrl(e.target.value)}
+                  placeholder="https://my-org.awsapps.com/start"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="sso-reg">SSO Region</label>
+                <select
+                  id="sso-reg"
+                  value={manualSsoRegion}
+                  onChange={(e) => setManualSsoRegion(e.target.value)}
+                >
+                  {AWS_REGIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {!manualSsoStarted ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!manualStartUrl.trim()}
+                  onClick={() => setManualSsoStarted(true)}
+                >
+                  Start device login
+                </button>
+              ) : (
+              <SSOLoginPanel
+                manual
+                manualStartUrl={manualStartUrl}
+                manualRegion={manualSsoRegion}
+                requireAccountPick
+                onClose={() => {
+                  setManualSSO(false);
+                  setManualSsoStarted(false);
+                }}
+                onConnected={(spec) => {
+                  const next = { ...spec, region: draft.region || manualSsoRegion };
+                  setDraft(next);
+                  setTab("credentials");
+                  void (async () => {
+                    try {
+                      const result = await testConnection(next);
+                      onConnect(next, result);
+                    } catch (e) {
+                      setMessage({
+                        kind: "error",
+                        text: e instanceof Error ? e.message : String(e),
+                      });
+                    }
+                  })();
+                }}
+              />
+              )}
+            </>
+          )}
+        </details>
+
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           <button type="button" className="btn btn-primary" disabled={testing} onClick={handleTest}>
             {testing ? "Testing…" : "Test & connect"}
@@ -260,6 +415,19 @@ export function ConnectionDrawer({ open, onClose, connection, onConnect }: Props
                 )}
               </p>
             ))}
+            {message.kind === "error" &&
+              message.text.includes("SSO") &&
+              draft.profile &&
+              selectedSso && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ marginTop: 8 }}
+                  onClick={() => setSsoProfile(draft.profile ?? null)}
+                >
+                  Sign in with AWS SSO
+                </button>
+              )}
           </div>
         )}
       </div>

@@ -51,12 +51,23 @@ export function TableWorkspace({
     scan?: ScanRequest;
   } | null>(null);
   const lastScanForExport = useRef<ScanRequest | undefined>();
+  const abortRef = useRef<AbortController | null>(null);
   const pk = table?.keySchema.find((k) => k.keyType === "HASH")?.attributeName;
   const sk = table?.keySchema.find((k) => k.keyType === "RANGE")?.attributeName;
+
+  const cancelRun = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    setError("Request cancelled.");
+  }, []);
 
   const run = useCallback(
     async (body: { mode: ReadMode; query?: QueryRequest; scan?: ScanRequest }, append?: boolean) => {
       if (!table) return;
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
       setLoading(true);
       setError(null);
       try {
@@ -67,13 +78,13 @@ export function TableWorkspace({
             scan.exclusiveStartKey = metrics.lastEvaluatedKey;
           }
           lastScanForExport.current = body.scan;
-          page = await scanTable(connection, tableName, scan);
+          page = await scanTable(connection, tableName, scan, ac.signal);
         } else if (body.query) {
           const query = { ...body.query };
           if (append && metrics?.lastEvaluatedKey) {
             query.exclusiveStartKey = metrics.lastEvaluatedKey;
           }
-          page = await queryTable(connection, tableName, query);
+          page = await queryTable(connection, tableName, query, ac.signal);
         } else {
           return;
         }
@@ -82,12 +93,19 @@ export function TableWorkspace({
         setMetrics(page);
         setItems((prev) => (append ? [...prev, ...page.items] : page.items));
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (e instanceof DOMException && e.name === "AbortError") {
+          setError("Request cancelled.");
+        } else {
+          setError(e instanceof Error ? e.message : String(e));
+        }
         if (!append) {
           setItems([]);
           setMetrics(undefined);
         }
       } finally {
+        if (abortRef.current === ac) {
+          abortRef.current = null;
+        }
         setLoading(false);
       }
     },
@@ -137,6 +155,8 @@ export function TableWorkspace({
               setError={setError}
               lastMetrics={metrics}
               nextToken={partiqlToken}
+              onCancel={cancelRun}
+              abortRef={abortRef}
             />
           ) : (
             <QueryScanBuilder
@@ -145,6 +165,7 @@ export function TableWorkspace({
               mode={mode}
               onRun={(body) => run(body, false)}
               loading={loading}
+              onCancel={cancelRun}
               lastMetrics={metrics}
               onLoadMore={loadMore}
               hasMore={Boolean(metrics?.lastEvaluatedKey)}

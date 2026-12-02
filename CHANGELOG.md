@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Milestone 2.3: In-UI AWS SSO OIDC device-code login (`/api/sso/*`), `dyno_data doctor`, optional HTTP basic auth, environment-credentials connection mode, and cancelable query/scan/PartiQL requests.
 - Milestone 1.1 application skeleton: Go API (`serve`, `version`), profile discovery, SSO-aware `401` errors, DynamoDB list/describe, React/Vite UI, multi-stage Dockerfile, root `docker-compose.yml`, and GitHub Actions CI.
 - Product and architecture plan ([docs/PLAN.md](docs/PLAN.md)).
 - Local development guide ([docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md)).

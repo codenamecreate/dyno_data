@@ -1,4 +1,4 @@
-export type ConnectionMode = "profile" | "credentials" | "local";
+export type ConnectionMode = "profile" | "credentials" | "local" | "env";
 
 export interface ConnectionSpec {
   mode: ConnectionMode;

@@ -121,11 +121,13 @@ export async function queryTable(
   connection: ConnectionSpec,
   tableName: string,
   query: QueryRequest,
+  signal?: AbortSignal,
 ): Promise<ReadPage> {
   const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ connection, query }),
+    signal,
   });
   return parseJSON(res);
 }
@@ -134,11 +136,13 @@ export async function scanTable(
   connection: ConnectionSpec,
   tableName: string,
   scan: ScanRequest,
+  signal?: AbortSignal,
 ): Promise<ReadPage> {
   const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/scan`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ connection, scan }),
+    signal,
   });
   return parseJSON(res);
 }
@@ -207,6 +211,7 @@ export async function batchDeleteItems(
 export async function executePartiQL(
   connection: ConnectionSpec,
   body: PartiQLRequest,
+  signal?: AbortSignal,
 ): Promise<PartiQLResult> {
   const res = await fetch("/api/partiql", {
     method: "POST",
@@ -215,6 +220,7 @@ export async function executePartiQL(
       connection,
       ...body,
     }),
+    signal,
   });
   return parseJSON(res);
 }

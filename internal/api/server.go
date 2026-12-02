@@ -21,11 +21,19 @@ func NewRouter() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	if ba := BasicAuthFromEnv(); ba != nil {
+		r.Use(ba)
+	}
 	r.Use(corsMiddleware)
 
 	r.Get("/api/health", h.Health)
 	r.Get("/api/defaults", h.Defaults)
 	r.Get("/api/profiles", h.Profiles)
+	r.Post("/api/sso/start", h.SSOStart)
+	r.Post("/api/sso/poll", h.SSOPoll)
+	r.Post("/api/sso/accounts", h.SSOAccounts)
+	r.Post("/api/sso/roles", h.SSORoles)
+	r.Post("/api/sso/role-credentials", h.SSORoleCredentials)
 	r.Post("/api/connection/test", h.TestConnection)
 	r.Post("/api/tables", h.ListTables)
 	r.Post("/api/tables/{name}/describe", h.DescribeTable)
