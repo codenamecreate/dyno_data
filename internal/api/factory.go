@@ -1,0 +1,32 @@
+package api
+
+import (
+	"context"
+
+	awsinternal "github.com/codenamecreate/dyno_data/internal/aws"
+	ddb "github.com/codenamecreate/dyno_data/internal/dynamodb"
+)
+
+// TableAPI is the DynamoDB operations surface used by HTTP handlers.
+type TableAPI interface {
+	TestConnection(ctx context.Context, local bool, region string) (*ddb.ConnectionTestResult, error)
+	ListTables(ctx context.Context, in ddb.ListTablesInput) (*ddb.ListTablesPage, error)
+	DescribeTable(ctx context.Context, tableName string) (*ddb.TableDescription, error)
+}
+
+// DynamoDBFactory builds a DynamoDB client from a connection spec.
+type DynamoDBFactory interface {
+	New(ctx context.Context, spec awsinternal.ConnectionSpec) (TableAPI, bool, error)
+}
+
+// LiveFactory loads real AWS config clients.
+type LiveFactory struct{}
+
+func (LiveFactory) New(ctx context.Context, spec awsinternal.ConnectionSpec) (TableAPI, bool, error) {
+	cfg, err := awsinternal.LoadAWSConfig(ctx, spec)
+	if err != nil {
+		return nil, spec.IsLocalEndpoint(), err
+	}
+	local := spec.IsLocalEndpoint()
+	return ddb.NewService(cfg, spec.EndpointURL), local, nil
+}

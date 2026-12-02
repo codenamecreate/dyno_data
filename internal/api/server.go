@@ -1,0 +1,55 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/codenamecreate/dyno_data/embed"
+)
+
+// ServerVersion is injected at link time; default for dev builds.
+var ServerVersion = "dev"
+
+// NewRouter builds the HTTP mux with API routes, CORS, and SPA fallback.
+func NewRouter() http.Handler {
+	staticFS := embed.StaticFS()
+	h := NewHandler()
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer)
+	r.Use(corsMiddleware)
+
+	r.Get("/api/health", h.Health)
+	r.Get("/api/defaults", h.Defaults)
+	r.Get("/api/profiles", h.Profiles)
+	r.Post("/api/connection/test", h.TestConnection)
+	r.Post("/api/tables", h.ListTables)
+	r.Post("/api/tables/{name}/describe", h.DescribeTable)
+
+	spa := embed.SPAHandler{Root: staticFS}
+	r.NotFound(spa.ServeHTTP)
+	r.MethodNotAllowed(spa.ServeHTTP)
+
+	return r
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && (strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:")) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

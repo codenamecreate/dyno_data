@@ -1,0 +1,53 @@
+# dyno_data + local DynamoDB emulation
+# Usage: docker compose up --build
+#
+# AWS SSO: use split mounts (see docs/PLAN.md). Example override:
+#   docker compose run --rm \
+#     -v "${HOME}/.aws/config:/home/dyno/.aws/config:ro" \
+#     -v "${HOME}/.aws/credentials:/home/dyno/.aws/credentials:ro" \
+#     -v "${HOME}/.aws/sso/cache:/home/dyno/.aws/sso/cache" \
+#     -e AWS_PROFILE=your-profile dyno_data
+
+services:
+  dyno_data:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    ports:
+      - "${DYNO_DATA_PORT:-8080}:8080"
+    environment:
+      DYNO_DATA_ADDR: 0.0.0.0:8080
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb-local:8000
+    depends_on:
+      - dynamodb-local
+    networks:
+      - dyno-net
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
+    ports:
+      - "8000:8000"
+    networks:
+      - dyno-net
+
+  localstack:
+    profiles: ["localstack"]
+    image: localstack/localstack:3
+    environment:
+      SERVICES: dynamodb
+      DEBUG: ${LOCALSTACK_DEBUG:-0}
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack-data:/var/lib/localstack
+    networks:
+      - dyno-net
+
+networks:
+  dyno-net:
+    driver: bridge
+
+volumes:
+  localstack-data:

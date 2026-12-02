@@ -1,0 +1,100 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	awsinternal "github.com/codenamecreate/dyno_data/internal/aws"
+	ddb "github.com/codenamecreate/dyno_data/internal/dynamodb"
+)
+
+type mockTableAPI struct {
+	tables *ddb.ListTablesPage
+}
+
+func (m *mockTableAPI) TestConnection(ctx context.Context, local bool, region string) (*ddb.ConnectionTestResult, error) {
+	return &ddb.ConnectionTestResult{Source: "local", Local: true, Region: region}, nil
+}
+
+func (m *mockTableAPI) ListTables(ctx context.Context, in ddb.ListTablesInput) (*ddb.ListTablesPage, error) {
+	if m.tables != nil {
+		return m.tables, nil
+	}
+	return &ddb.ListTablesPage{TableNames: []string{"users"}}, nil
+}
+
+func (m *mockTableAPI) DescribeTable(ctx context.Context, tableName string) (*ddb.TableDescription, error) {
+	return &ddb.TableDescription{TableName: tableName}, nil
+}
+
+type mockFactory struct {
+	client TableAPI
+	local  bool
+}
+
+func (f mockFactory) New(ctx context.Context, spec awsinternal.ConnectionSpec) (TableAPI, bool, error) {
+	return f.client, f.local, nil
+}
+
+func TestHealth(t *testing.T) {
+	h := NewHandler()
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	h.Health(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+}
+
+func TestListTablesPOST(t *testing.T) {
+	h := &Handler{
+		Factory: mockFactory{client: &mockTableAPI{}, local: true},
+	}
+	body := map[string]any{
+		"connection": map[string]any{
+			"mode":        "local",
+			"region":      "us-east-1",
+			"endpointUrl": "http://localhost:8000",
+		},
+	}
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/tables", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	h.ListTables(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestProfilesEndpoint(t *testing.T) {
+	h := &Handler{
+		Factory: LiveFactory{},
+		ProfileLister: func() ([]awsinternal.ProfileSummary, error) {
+			return []awsinternal.ProfileSummary{{Name: "dev", SSO: true, Region: "us-east-1"}}, nil
+		},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/profiles", nil)
+	rec := httptest.NewRecorder()
+	h.Profiles(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code)
+	}
+}
+
+func TestSSOErrorResponse(t *testing.T) {
+	h := &Handler{}
+	rec := httptest.NewRecorder()
+	h.writeAWSError(rec, "corp", &awsinternal.SSOTokenError{
+		Profile:     "corp",
+		Remediation: "aws sso login --profile corp",
+		Err:         errors.New("expired"),
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d", rec.Code)
+	}
+}

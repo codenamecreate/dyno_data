@@ -2,7 +2,7 @@
 
 **dyno_data** is a free, open-source browser for [Amazon DynamoDB](https://aws.amazon.com/dynamodb/). Connect with AWS credentials or SSO, explore tables and indexes, run queries and scans, and edit items with type-aware attribute handling.
 
-> **Status:** This repository currently contains **product, architecture, and release documentation** for Phase 1 (Docker-first MVP). Application code will land incrementally per the [implementation roadmap](docs/PLAN.md).
+> **Status:** Phase 1 Milestone 1.1 — Go API + React UI + Docker Compose for connectivity and table exploration. Query/scan and item editing ship in Milestones 1.2–1.3 ([roadmap](docs/PLAN.md)).
 
 ## Features (planned)
 
@@ -27,10 +27,10 @@ Prerequisites: [Docker](https://docs.docker.com/get-docker/) and Docker Compose 
 ```bash
 git clone https://github.com/codenamecreate/dyno_data.git
 cd dyno_data
-docker compose -f docs/examples/docker-compose.yml up
+docker compose up --build
 ```
 
-This starts **DynamoDB Local** (port `8000`) and **LocalStack** (port `4566`). When the `dyno_data` application image is available, enable the service in the same compose file and mount `~/.aws` for real AWS access — see [LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
+Open `http://localhost:8080`. This starts **dyno_data** and **DynamoDB Local** (port `8000`). Optional LocalStack: `docker compose --profile localstack up --build`. For real AWS, mount split `~/.aws` volumes — see [LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
 
 ### Real AWS (Docker, with profiles or SSO)
 
