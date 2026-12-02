@@ -17,6 +17,10 @@ import type {
   SeedLocalResult,
   TableDescription,
   UpdateItemRequest,
+  PartiQLRequest,
+  PartiQLResult,
+  TableExportRequest,
+  ConditionFailedErrorBody,
 } from "./types";
 
 function apiHeaders(connection: ConnectionSpec): HeadersInit {
@@ -27,12 +31,25 @@ function apiHeaders(connection: ConnectionSpec): HeadersInit {
   return h;
 }
 
+export class ConditionConflictError extends Error {
+  code = "condition_failed" as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "ConditionConflictError";
+  }
+}
+
 async function parseJSON<T>(res: Response): Promise<T> {
   const data = await res.json();
   if (!res.ok) {
-    const err = data as { error?: string | SSOErrorBody["error"] };
-    if (typeof err.error === "object" && err.error?.code === "sso_token_expired") {
-      throw new SSOAuthError(err.error);
+    const err = data as { error?: string | SSOErrorBody["error"] | ConditionFailedErrorBody["error"] };
+    if (typeof err.error === "object" && err.error && "code" in err.error) {
+      if (err.error.code === "sso_token_expired") {
+        throw new SSOAuthError(err.error as SSOErrorBody["error"]);
+      }
+      if (err.error.code === "condition_failed") {
+        throw new ConditionConflictError(err.error.message);
+      }
     }
     const msg =
       typeof err.error === "string"
@@ -185,6 +202,68 @@ export async function batchDeleteItems(
     body: JSON.stringify({ connection, delete: del }),
   });
   return parseJSON(res);
+}
+
+export async function executePartiQL(
+  connection: ConnectionSpec,
+  body: PartiQLRequest,
+): Promise<PartiQLResult> {
+  const res = await fetch("/api/partiql", {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({
+      connection,
+      ...body,
+    }),
+  });
+  return parseJSON(res);
+}
+
+export interface TableExportProgress {
+  bytesReceived: number;
+}
+
+export async function streamTableExport(
+  connection: ConnectionSpec,
+  tableName: string,
+  exp: TableExportRequest,
+  signal: AbortSignal,
+  onProgress?: (p: TableExportProgress) => void,
+): Promise<Blob> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/export`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({ connection, export: exp }),
+    signal,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const err = data as { error?: string };
+    throw new Error(typeof err.error === "string" ? err.error : res.statusText);
+  }
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    return new Blob([buf], { type: res.headers.get("Content-Type") ?? "application/octet-stream" });
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      bytes += value.length;
+      onProgress?.({ bytesReceived: bytes });
+    }
+  }
+  const merged = new Uint8Array(bytes);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  return new Blob([merged], { type: res.headers.get("Content-Type") ?? "application/octet-stream" });
 }
 
 export async function importItems(

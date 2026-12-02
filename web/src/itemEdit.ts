@@ -31,6 +31,25 @@ export function diffItems(before: ItemJSON, after: ItemJSON): ItemDiff {
   return { added, modified, removed };
 }
 
+export function buildExpectedValues(
+  before: ItemJSON,
+  after: ItemJSON,
+  lockedKeys: string[],
+): Record<string, { value?: AttrJSON; absent?: boolean }> {
+  const d = diffItems(before, after);
+  const attrs = new Set([...d.added, ...d.modified, ...d.removed]);
+  const expected: Record<string, { value?: AttrJSON; absent?: boolean }> = {};
+  for (const k of attrs) {
+    if (lockedKeys.includes(k)) continue;
+    if (before[k] === undefined) {
+      expected[k] = { absent: true };
+    } else {
+      expected[k] = { value: before[k] };
+    }
+  }
+  return expected;
+}
+
 export function buildUpdateChanges(
   before: ItemJSON,
   after: ItemJSON,
@@ -96,14 +115,17 @@ export function attrTypeLabel(attr: AttrJSON | undefined): DynamoAttrType | "?" 
   return (Object.keys(attr)[0] as DynamoAttrType) ?? "?";
 }
 
-export function downloadJSON(filename: string, data: unknown) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadJSON(filename: string, data: unknown) {
+  downloadBlob(filename, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
 }
 
 export function exportItems(items: ItemJSON[], plain: boolean): unknown[] {
