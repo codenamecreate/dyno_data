@@ -9,7 +9,7 @@ This guide covers prerequisites, running **dyno_data** in Docker (Phase 1 focus)
 | **Docker** 24+ | Run the dyno_data container | Docker Desktop or Engine on Linux. |
 | **Docker Compose** v2 | Multi-service local stacks | `docker compose` plugin. |
 | **AWS CLI v2** | SSO login, profile management | Required for IAM Identity Center workflows on the host. |
-| **Go 1.22+** | Build server (when code exists) | Optional for Docker-only contributors. |
+| **Go 1.24+** | Build server (when code exists) | Optional for Docker-only contributors. |
 | **Node.js 20 LTS** | Build web UI (when code exists) | Optional for Docker-only contributors. |
 | **make** (optional) | Project shortcuts | To be added with the codebase. |
 

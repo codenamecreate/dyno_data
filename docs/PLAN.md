@@ -38,7 +38,7 @@ The UI is a **single-page application**. All AWS access goes through a **backend
 | Layer | Choice | Rationale |
 |-------|--------|-----------|
 | **Frontend** | TypeScript, **React**, **Vite** | Fast dev UX, large ecosystem, easy to test; maps cleanly to a desktop shell later if desired. |
-| **Backend** | **Go 1.22+**, `net/http` + **chi** (or echo), **aws-sdk-go-v2** | One statically linked binary per OS/arch; official AWS SDK v2 with SSO and custom endpoints; `embed` for shipping the built UI inside the binary. |
+| **Backend** | **Go 1.24+**, `net/http` + **chi** (or echo), **aws-sdk-go-v2** | One statically linked binary per OS/arch; official AWS SDK v2 with SSO and custom endpoints; `embed` for shipping the built UI inside the binary. |
 | **Local data (optional)** | SQLite (via `modernc.org/sqlite`) | Persist UI preferences, recent connections, and non-secret profile *names* only — never store long-lived access keys in the DB. |
 | **Phase 1 packaging** | **Docker** multi-stage build (BuildKit) | Reproducible builds; publish `linux/amd64` and `linux/arm64` images. |
 | **Phase 3 packaging** | Same Go binary + platform installers | Homebrew formulae, winget manifests, `.deb`/`.rpm` optional; optional **Tauri** or **Wails** shell only if we need OS-native menus/tray without bundling a browser window manually. |

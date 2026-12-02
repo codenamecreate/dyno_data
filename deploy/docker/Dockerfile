@@ -7,7 +7,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.22-bookworm AS build
+FROM golang:1.24-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -16,6 +16,7 @@ COPY --from=web /src/web/dist ./embed/dist
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/dyno_data ./cmd/dyno_data
 
 FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 dyno
 COPY --from=build /out/dyno_data /usr/local/bin/dyno_data
 USER dyno
