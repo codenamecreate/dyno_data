@@ -37,7 +37,7 @@ This guide covers prerequisites, running **dyno_data** in Docker (Phase 1 focus)
 
 ## Quick start (Docker — recommended)
 
-> **Status:** Application image build targets will be added with the first MVP commit (`ghcr.io/codenamecreate/dyno_data` or `codenamecreate/dyno_data` on Docker Hub). Until then, use compose to stand up **DynamoDB Local** or **LocalStack** and follow this repo for updates.
+> **Status:** Phase 1 Milestone 1.1 includes the Go API, embedded React UI, and root `docker-compose.yml`. Published images (`ghcr.io/codenamecreate/dyno_data`) follow the first release tag — until then, `docker compose up --build`.
 
 ### 1. Clone the repository
 
@@ -64,7 +64,7 @@ Mount the host AWS directory read-only and pass the profile:
 
 ```bash
 export AWS_PROFILE=your-profile
-docker compose -f docs/examples/docker-compose.yml up dyno_data
+docker compose up --build dyno_data
 ```
 
 Or with an explicit compose override once the `dyno_data` service is defined in the main project ( **split mounts** for SSO):
@@ -93,7 +93,7 @@ Open `http://localhost:8080`.
 See [docs/examples/docker-compose.yml](./examples/docker-compose.yml) for a combined stack:
 
 ```bash
-docker compose -f docs/examples/docker-compose.yml up
+docker compose up --build
 ```
 
 Point dyno_data at LocalStack or DynamoDB Local via endpoint env vars (examples in the compose file).
@@ -136,7 +136,7 @@ cd web && npm ci && npm run build
 cd .. && go build -o bin/dyno_data ./cmd/dyno_data
 
 # Run locally (no Docker)
-AWS_PROFILE=dev ./bin/dyno_data serve --listen 127.0.0.1:8080
+AWS_PROFILE=dev ./bin/dyno_data serve --addr 127.0.0.1:8080
 ```
 
 ### Docker image (local build)
@@ -162,7 +162,7 @@ Multi-stage Dockerfile (planned):
 
 | Flag / env | Meaning |
 |------------|---------|
-| `--listen` / `DYNO_DATA_LISTEN` | Bind address (default `127.0.0.1:8080`; Docker may use `0.0.0.0:8080`) |
+| `--addr` / `DYNO_DATA_ADDR` | Bind address (default `:8080`; Docker uses `0.0.0.0:8080`) |
 | `--data-dir` / `DYNO_DATA_DATA_DIR` | SQLite and audit logs |
 | `--max-scan-page` | Safety cap on scan page size |
 

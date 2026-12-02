@@ -5,34 +5,11 @@
 # read-write so SDK v2 can persist refreshed IAM Identity Center tokens.
 # See docs/PLAN.md and docs/LOCAL_DEVELOPMENT.md.
 #
-# When the dyno_data image is published, uncomment the dyno_data service block.
+# Primary stack: use repo-root docker-compose.yml (`docker compose up --build`).
+# This reference file keeps emulation-only services for CI and docs.
 
 services:
-  # ---------------------------------------------------------------------------
-  # dyno_data (uncomment when Dockerfile / image exist)
-  # ---------------------------------------------------------------------------
-  # dyno_data:
-  #   image: ghcr.io/codenamecreate/dyno_data:latest
-  #   build:
-  #     context: ../..
-  #     dockerfile: deploy/docker/Dockerfile
-  #   ports:
-  #     - "${DYNO_DATA_PORT:-8080}:8080"
-  #   environment:
-  #     AWS_PROFILE: ${AWS_PROFILE:-default}
-  #     AWS_REGION: ${AWS_REGION:-us-east-1}
-  #     # For LocalStack / DynamoDB Local, set one of:
-  #     # AWS_ENDPOINT_URL: http://localstack:4566
-  #     # AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb-local:8000
-  #   volumes:
-  #     # Split mounts (do not use a single ~/.aws:ro with SSO profiles)
-  #     - ${HOME}/.aws/config:/home/dyno/.aws/config:ro
-  #     - ${HOME}/.aws/credentials:/home/dyno/.aws/credentials:ro
-  #     - ${HOME}/.aws/sso/cache:/home/dyno/.aws/sso/cache
-  #   depends_on:
-  #     - localstack
-  #   networks:
-  #     - dyno-net
+  # dyno_data is defined in the repository-root docker-compose.yml
 
   dynamodb-local:
     image: amazon/dynamodb-local:latest
