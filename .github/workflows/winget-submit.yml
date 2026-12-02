@@ -1,0 +1,78 @@
+name: Winget Submit
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check winget submit token
+        id: gate
+        run: |
+          if [[ -z "${{ secrets.WINGET_SUBMIT_TOKEN }}" ]]; then
+            echo "WINGET_SUBMIT_TOKEN is not configured; skipping winget manifest PR (expected until microsoft/winget-pkgs automation is wired)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+
+      - name: Resolve release tag
+        if: steps.gate.outputs.enabled == 'true'
+        id: rel
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download checksums.txt
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ steps.rel.outputs.tag }}" --repo "${{ github.repository }}" --pattern 'checksums.txt' -D /tmp/dyno-release
+
+      - name: Render winget manifests
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          chmod +x scripts/render-winget-manifests.sh
+          scripts/render-winget-manifests.sh "${{ steps.rel.outputs.tag }}" /tmp/dyno-release/checksums.txt /tmp/winget-pkgs
+
+      - name: Open PR to winget-pkgs
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_SUBMIT_TOKEN }}
+        run: |
+          TAG="${{ steps.rel.outputs.tag }}"
+          VERSION="${TAG#v}"
+          BRANCH="CodenameCreate.DynoData-${VERSION}"
+          git clone "https://x-access-token:${{ secrets.WINGET_SUBMIT_TOKEN }}@github.com/microsoft/winget-pkgs.git" /tmp/winget-pkgs-upstream
+          cd /tmp/winget-pkgs-upstream
+          git checkout -b "$BRANCH"
+          DEST="manifests/c/CodenameCreate/DynoData/${VERSION}"
+          mkdir -p "$DEST"
+          cp "/tmp/winget-pkgs/${DEST}/"* "$DEST/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$DEST"
+          git commit -m "Add CodenameCreate.DynoData ${VERSION}"
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --title "CodenameCreate.DynoData version ${VERSION}" \
+            --body "Automated manifest for dyno_data ${TAG}." \
+            --base master

@@ -1,0 +1,15 @@
+# Created with dyno_data release automation
+PackageIdentifier: CodenameCreate.DynoData
+PackageVersion: {{VERSION}}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/codenamecreate/dyno_data/releases/download/v{{VERSION}}/dyno_data_{{VERSION}}_windows_amd64.zip
+    InstallerSha256: {{WINDOWS_AMD64_SHA256}}
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: dyno_data.exe
+        PortableCommandAlias: dyno_data

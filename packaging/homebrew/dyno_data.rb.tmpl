@@ -1,0 +1,39 @@
+# typed: false
+# frozen_string_literal: true
+
+class DynoData < Formula
+  desc "Free, open-source browser for Amazon DynamoDB"
+  homepage "https://github.com/codenamecreate/dyno_data"
+  version "{{VERSION}}"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/codenamecreate/dyno_data/releases/download/v{{VERSION}}/dyno_data_{{VERSION}}_darwin_arm64.tar.gz"
+      sha256 "{{DARWIN_ARM64_SHA256}}"
+    end
+    on_intel do
+      url "https://github.com/codenamecreate/dyno_data/releases/download/v{{VERSION}}/dyno_data_{{VERSION}}_darwin_amd64.tar.gz"
+      sha256 "{{DARWIN_AMD64_SHA256}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/codenamecreate/dyno_data/releases/download/v{{VERSION}}/dyno_data_{{VERSION}}_linux_arm64.tar.gz"
+      sha256 "{{LINUX_ARM64_SHA256}}"
+    end
+    on_intel do
+      url "https://github.com/codenamecreate/dyno_data/releases/download/v{{VERSION}}/dyno_data_{{VERSION}}_linux_amd64.tar.gz"
+      sha256 "{{LINUX_AMD64_SHA256}}"
+    end
+  end
+
+  def install
+    bin.install "dyno_data"
+  end
+
+  test do
+    assert_match "version", shell_output("#{bin}/dyno_data version")
+  end
+end
