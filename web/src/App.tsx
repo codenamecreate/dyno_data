@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ConnectionDrawer } from "./ConnectionDrawer";
+import { TableWorkspace } from "./TableWorkspace";
+import { describeTable, listTables, seedLocalSample } from "./api";
+import {
+  connectionFromPreferences,
+  loadPreferences,
+  preferencesFromConnection,
+  savePreferences,
+} from "./preferences";
+import type { ConnectionSpec, ConnectionTestResult, TableDescription } from "./types";
+
 async function loadDefaults(): Promise<{ localEndpoint?: string; region?: string }> {
   try {
     const res = await fetch("/api/defaults");
@@ -9,38 +20,45 @@ async function loadDefaults(): Promise<{ localEndpoint?: string; region?: string
     return {};
   }
 }
-import { ConnectionDrawer } from "./ConnectionDrawer";
-import { TableOverview } from "./TableOverview";
-import { describeTable, listTables } from "./api";
-import type { ConnectionSpec, ConnectionTestResult, TableDescription } from "./types";
 
 function isLocalConnection(c: ConnectionSpec) {
   return c.mode === "local" || Boolean(c.endpointUrl);
 }
 
+const defaultConnection: ConnectionSpec = {
+  mode: "local",
+  region: "us-east-1",
+  endpointUrl: "http://localhost:8000",
+};
+
 export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [connected, setConnected] = useState(false);
-  const [connection, setConnection] = useState<ConnectionSpec>({
-    mode: "local",
-    region: "us-east-1",
-    endpointUrl: "http://localhost:8000",
+  const [connection, setConnection] = useState<ConnectionSpec>(() => {
+    const prefs = loadPreferences();
+    return connectionFromPreferences(prefs, defaultConnection);
   });
+  const [readOnly, setReadOnly] = useState(() => loadPreferences().readOnly ?? true);
 
   useEffect(() => {
     loadDefaults().then((d) => {
-      if (d.localEndpoint) {
-        setConnection((c) => ({
-          ...c,
-          mode: "local",
-          endpointUrl: d.localEndpoint,
-          region: d.region ?? c.region,
-        }));
-      }
+      setConnection((c) => {
+        const prefs = loadPreferences();
+        const base = connectionFromPreferences(prefs, c);
+        if (d.localEndpoint && !prefs.endpointUrl) {
+          return {
+            ...base,
+            mode: "local",
+            endpointUrl: d.localEndpoint,
+            region: d.region ?? base.region,
+          };
+        }
+        return base;
+      });
     });
   }, []);
+
   const [testInfo, setTestInfo] = useState<ConnectionTestResult | null>(null);
-  const [readOnly, setReadOnly] = useState(true);
   const [customRegion, setCustomRegion] = useState("");
   const [tables, setTables] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
@@ -49,6 +67,8 @@ export default function App() {
   const [loadingTables, setLoadingTables] = useState(false);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [seedMessage, setSeedMessage] = useState<string | null>(null);
 
   const activeRegion = customRegion || connection.region;
 
@@ -56,6 +76,17 @@ export default function App() {
     () => ({ ...connection, region: activeRegion }),
     [connection, activeRegion],
   );
+
+  const persistPrefs = useCallback(
+    (spec: ConnectionSpec, ro: boolean) => {
+      savePreferences(preferencesFromConnection(spec, ro));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    persistPrefs(connection, readOnly);
+  }, [connection.mode, connection.profile, connection.region, connection.endpointUrl, readOnly, persistPrefs]);
 
   const loadTables = useCallback(async () => {
     if (!connected) return;
@@ -102,9 +133,30 @@ export default function App() {
     setConnection(spec);
     setTestInfo(test);
     setConnected(true);
-    setReadOnly(!isLocalConnection(spec));
+    const ro = loadPreferences().readOnly ?? !isLocalConnection(spec);
+    setReadOnly(ro);
+    persistPrefs(spec, ro);
     setDrawerOpen(false);
     setSelected(null);
+  }
+
+  async function handleSeed() {
+    setSeeding(true);
+    setSeedMessage(null);
+    try {
+      const res = await seedLocalSample(connectionWithRegion);
+      setSeedMessage(
+        res.createdTable
+          ? `Created ${res.tableName} and seeded ${res.itemsSeeded} items.`
+          : `Seeded ${res.itemsSeeded} items into ${res.tableName}.`,
+      );
+      await loadTables();
+      setSelected(res.tableName);
+    } catch (e) {
+      setSeedMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSeeding(false);
+    }
   }
 
   const filtered = useMemo(() => {
@@ -136,7 +188,10 @@ export default function App() {
             id="ro"
             type="checkbox"
             checked={readOnly}
-            onChange={(e) => setReadOnly(e.target.checked)}
+            onChange={(e) => {
+              setReadOnly(e.target.checked);
+              persistPrefs(connection, e.target.checked);
+            }}
           />
           Read-only lock
         </label>
@@ -175,6 +230,11 @@ export default function App() {
         />
 
         <div className="spacer" />
+        {local && connected && (
+          <button type="button" className="btn" disabled={seeding} onClick={handleSeed}>
+            {seeding ? "Seeding…" : "Seed sample table"}
+          </button>
+        )}
         <button type="button" className="btn" onClick={() => loadTables()} disabled={!connected}>
           Refresh tables
         </button>
@@ -194,6 +254,16 @@ export default function App() {
               disabled={!connected}
             />
           </div>
+          {local && connected && (
+            <div className="sidebar-actions">
+              <button type="button" className="btn btn-primary" disabled={seeding} onClick={handleSeed}>
+                Seed sample table
+              </button>
+            </div>
+          )}
+          {seedMessage && (
+            <p style={{ padding: "0 12px", fontSize: 12, color: "var(--text-muted)" }}>{seedMessage}</p>
+          )}
           {listError && (
             <p style={{ color: "var(--danger)", padding: "0 12px", fontSize: 12 }}>{listError}</p>
           )}
@@ -213,7 +283,29 @@ export default function App() {
           </ul>
         </aside>
         <main className="content">
-          <TableOverview table={overview} loading={loadingOverview} />
+          {!connected ? (
+            <div className="empty-state">
+              Connect to DynamoDB Local, LocalStack, or an AWS profile to list tables.
+            </div>
+          ) : selected ? (
+            <TableWorkspace
+              tableName={selected}
+              table={overview}
+              loadingMeta={loadingOverview}
+              connection={connectionWithRegion}
+            />
+          ) : (
+            <div className="empty-state">
+              Select a table from the sidebar.
+              {local && (
+                <p style={{ marginTop: 16 }}>
+                  <button type="button" className="btn btn-primary" disabled={seeding} onClick={handleSeed}>
+                    Seed sample table
+                  </button>
+                </p>
+              )}
+            </div>
+          )}
         </main>
       </div>
 

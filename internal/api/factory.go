@@ -12,6 +12,9 @@ type TableAPI interface {
 	TestConnection(ctx context.Context, local bool, region string) (*ddb.ConnectionTestResult, error)
 	ListTables(ctx context.Context, in ddb.ListTablesInput) (*ddb.ListTablesPage, error)
 	DescribeTable(ctx context.Context, tableName string) (*ddb.TableDescription, error)
+	Query(ctx context.Context, tableName string, in ddb.QueryInput) (*ddb.ReadPage, error)
+	Scan(ctx context.Context, tableName string, in ddb.ScanInput) (*ddb.ReadPage, error)
+	SeedLocalSample(ctx context.Context) (*ddb.SeedLocalResult, error)
 }
 
 // DynamoDBFactory builds a DynamoDB client from a connection spec.

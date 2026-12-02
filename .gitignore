@@ -1,4 +1,5 @@
 /bin/
+/dyno_data
 /web/node_modules/
 /web/dist/
 /.env

@@ -29,6 +29,9 @@ func NewRouter() http.Handler {
 	r.Post("/api/connection/test", h.TestConnection)
 	r.Post("/api/tables", h.ListTables)
 	r.Post("/api/tables/{name}/describe", h.DescribeTable)
+	r.Post("/api/tables/{name}/query", h.QueryTable)
+	r.Post("/api/tables/{name}/scan", h.ScanTable)
+	r.Post("/api/local/seed", h.SeedLocal)
 
 	spa := embed.SPAHandler{Root: staticFS}
 	r.NotFound(spa.ServeHTTP)
