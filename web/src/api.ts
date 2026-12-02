@@ -1,15 +1,29 @@
 import type {
   ConnectionSpec,
   ConnectionTestResult,
+  DeleteItemRequest,
+  ImportItemsRequest,
+  ImportResult,
   ListTablesPage,
+  MutationResult,
   ProfileSummary,
+  PutItemRequest,
   QueryRequest,
   ReadPage,
   SSOErrorBody,
   ScanRequest,
   SeedLocalResult,
   TableDescription,
+  UpdateItemRequest,
 } from "./types";
+
+function apiHeaders(connection: ConnectionSpec): HeadersInit {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  if (connection.readOnly) {
+    h["X-Dyno-Read-Only"] = "true";
+  }
+  return h;
+}
 
 async function parseJSON<T>(res: Response): Promise<T> {
   const data = await res.json();
@@ -113,8 +127,63 @@ export async function scanTable(
 export async function seedLocalSample(connection: ConnectionSpec): Promise<SeedLocalResult> {
   const res = await fetch("/api/local/seed", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders(connection),
     body: JSON.stringify({ connection }),
+  });
+  return parseJSON(res);
+}
+
+export async function putItem(
+  connection: ConnectionSpec,
+  tableName: string,
+  put: PutItemRequest,
+): Promise<MutationResult> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/put`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({ connection, put }),
+  });
+  return parseJSON(res);
+}
+
+export async function updateItem(
+  connection: ConnectionSpec,
+  tableName: string,
+  update: UpdateItemRequest,
+): Promise<MutationResult> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/update`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({ connection, update }),
+  });
+  return parseJSON(res);
+}
+
+export async function deleteItem(
+  connection: ConnectionSpec,
+  tableName: string,
+  del: DeleteItemRequest,
+): Promise<MutationResult> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/delete`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({ connection, delete: del }),
+  });
+  return parseJSON(res);
+}
+
+export async function importItems(
+  connection: ConnectionSpec,
+  tableName: string,
+  imp: ImportItemsRequest,
+): Promise<ImportResult> {
+  const res = await fetch(`/api/tables/${encodeURIComponent(tableName)}/items/import`, {
+    method: "POST",
+    headers: apiHeaders(connection),
+    body: JSON.stringify({
+      connection,
+      import: { items: imp.items, format: imp.format ?? "dynamodb" },
+    }),
   });
   return parseJSON(res);
 }

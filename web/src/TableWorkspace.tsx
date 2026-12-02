@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from "react";
 import { queryTable, scanTable } from "./api";
 import type { ItemJSON } from "./dynamoJson";
 import { DataGrid } from "./DataGrid";
+import { CreateItemModal } from "./CreateItemModal";
+import { ImportModal } from "./ImportModal";
 import { ItemInspector } from "./ItemInspector";
 import { QueryScanBuilder, type ReadMode } from "./QueryScanBuilder";
 import { TableOverview } from "./TableOverview";
@@ -18,9 +20,18 @@ interface Props {
   table?: TableDescription;
   loadingMeta: boolean;
   connection: ConnectionSpec;
+  readOnly: boolean;
+  localConnection: boolean;
 }
 
-export function TableWorkspace({ tableName, table, loadingMeta, connection }: Props) {
+export function TableWorkspace({
+  tableName,
+  table,
+  loadingMeta,
+  connection,
+  readOnly,
+  localConnection,
+}: Props) {
   const [view, setView] = useState<"data" | "overview">("data");
   const [mode, setMode] = useState<ReadMode>("query");
   const [items, setItems] = useState<ItemJSON[]>([]);
@@ -28,6 +39,8 @@ export function TableWorkspace({ tableName, table, loadingMeta, connection }: Pr
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inspectorItem, setInspectorItem] = useState<ItemJSON | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const lastRequest = useRef<{
     mode: ReadMode;
     query?: QueryRequest;
@@ -108,6 +121,10 @@ export function TableWorkspace({ tableName, table, loadingMeta, connection }: Pr
               pkName={pk}
               skName={sk}
               ttlAttribute={table.ttl?.enabled ? table.ttl.attributeName : undefined}
+              tableName={tableName}
+              readOnly={readOnly}
+              onNewItem={() => setCreateOpen(true)}
+              onImport={() => setImportOpen(true)}
               onRowClick={(item) => setInspectorItem(item)}
             />
           ) : (
@@ -120,7 +137,42 @@ export function TableWorkspace({ tableName, table, loadingMeta, connection }: Pr
           )}
         </>
       )}
-      <ItemInspector item={inspectorItem} onClose={() => setInspectorItem(null)} />
+      <ItemInspector
+        item={inspectorItem}
+        table={table}
+        tableName={tableName}
+        connection={connection}
+        readOnly={readOnly}
+        localConnection={localConnection}
+        onClose={() => setInspectorItem(null)}
+        onChanged={() => {
+          if (lastRequest.current) run(lastRequest.current, false);
+        }}
+        onDeleted={() => {
+          setInspectorItem(null);
+          if (lastRequest.current) run(lastRequest.current, false);
+        }}
+      />
+      <CreateItemModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        table={table}
+        connection={connection}
+        readOnly={readOnly}
+        onCreated={() => {
+          if (lastRequest.current) run(lastRequest.current, false);
+        }}
+      />
+      <ImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        tableName={tableName}
+        connection={connection}
+        readOnly={readOnly}
+        onImported={() => {
+          if (lastRequest.current) run(lastRequest.current, false);
+        }}
+      />
     </div>
   );
 }
