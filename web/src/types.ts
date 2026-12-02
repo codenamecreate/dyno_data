@@ -8,6 +8,7 @@ export interface ConnectionSpec {
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
+  readOnly?: boolean;
 }
 
 export interface ProfileSummary {
@@ -136,3 +137,42 @@ export interface SeedLocalResult {
   createdTable: boolean;
   itemsSeeded: number;
 }
+
+export interface MutationResult {
+  item?: ItemJSON;
+  consumedCapacity?: ConsumedCapacity;
+  durationMs: number;
+}
+
+export interface ImportResult {
+  importedCount: number;
+  failedCount: number;
+  unprocessedCount: number;
+  durationMs: number;
+}
+
+export interface PutItemRequest {
+  item: ItemJSON;
+  onlyIfNotExists?: boolean;
+  partitionKeyAttribute: string;
+  sortKeyAttribute?: string;
+}
+
+export interface UpdateItemRequest {
+  key: ItemJSON;
+  changes: {
+    set?: Record<string, AttrJSON>;
+    remove?: string[];
+  };
+}
+
+export interface DeleteItemRequest {
+  key: ItemJSON;
+}
+
+export interface ImportItemsRequest {
+  items: unknown[];
+  format?: "dynamodb" | "plain";
+}
+
+export type DynamoAttrType = "S" | "N" | "BOOL" | "NULL" | "SS" | "NS" | "B" | "L" | "M";

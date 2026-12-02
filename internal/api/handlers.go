@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	awsinternal "github.com/codenamecreate/dyno_data/internal/aws"
 	ddb "github.com/codenamecreate/dyno_data/internal/dynamodb"
+	"github.com/codenamecreate/dyno_data/internal/safety"
 )
 
 // Handler holds API dependencies.
@@ -206,6 +208,9 @@ func (h *Handler) SeedLocal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
 	if !req.Connection.IsLocalEndpoint() {
 		writeError(w, http.StatusForbidden, errors.New("seed is only available for local/emulated DynamoDB endpoints"))
 		return
@@ -225,6 +230,150 @@ func (h *Handler) SeedLocal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+type putItemBody struct {
+	ConnectionRequest
+	Put ddb.PutItemInput `json:"put"`
+}
+
+func (h *Handler) PutItem(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req putItemBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	start := time.Now()
+	result, err := svc.PutItem(r.Context(), tableName, req.Put)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	safety.LogMutation("PutItem", tableName, req.Connection, local, start)
+	writeJSON(w, http.StatusOK, result)
+}
+
+type updateItemBody struct {
+	ConnectionRequest
+	Update ddb.UpdateItemInput `json:"update"`
+}
+
+func (h *Handler) UpdateItem(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req updateItemBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	start := time.Now()
+	result, err := svc.UpdateItem(r.Context(), tableName, req.Update)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	safety.LogMutation("UpdateItem", tableName, req.Connection, local, start)
+	writeJSON(w, http.StatusOK, result)
+}
+
+type deleteItemBody struct {
+	ConnectionRequest
+	Delete ddb.DeleteItemInput `json:"delete"`
+}
+
+func (h *Handler) DeleteItem(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req deleteItemBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	start := time.Now()
+	result, err := svc.DeleteItem(r.Context(), tableName, req.Delete)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	safety.LogMutation("DeleteItem", tableName, req.Connection, local, start)
+	writeJSON(w, http.StatusOK, result)
+}
+
+type importItemsBody struct {
+	ConnectionRequest
+	Import ddb.ImportItemsInput `json:"import"`
+}
+
+func (h *Handler) ImportItems(w http.ResponseWriter, r *http.Request) {
+	tableName := chi.URLParam(r, "name")
+	if tableName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("table name required"))
+		return
+	}
+	var req importItemsBody
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.rejectWriteIfReadOnly(w, r, req.Connection) {
+		return
+	}
+	svc, local, err := h.Factory.New(r.Context(), req.Connection)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	start := time.Now()
+	result, err := svc.ImportItems(r.Context(), tableName, req.Import)
+	if err != nil {
+		h.writeAWSError(w, req.Connection.Profile, err)
+		return
+	}
+	safety.LogMutation("ImportItems", tableName, req.Connection, local, start)
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) rejectWriteIfReadOnly(w http.ResponseWriter, r *http.Request, spec awsinternal.ConnectionSpec) bool {
+	if safety.ReadOnlyActive(spec, r) {
+		writeError(w, http.StatusForbidden, safety.ErrReadOnly)
+		return true
+	}
+	return false
 }
 
 func (h *Handler) writeAWSError(w http.ResponseWriter, profile string, err error) {

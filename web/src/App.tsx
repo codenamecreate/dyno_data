@@ -73,8 +73,8 @@ export default function App() {
   const activeRegion = customRegion || connection.region;
 
   const connectionWithRegion = useMemo(
-    () => ({ ...connection, region: activeRegion }),
-    [connection, activeRegion],
+    () => ({ ...connection, region: activeRegion, readOnly }),
+    [connection, activeRegion, readOnly],
   );
 
   const persistPrefs = useCallback(
@@ -293,6 +293,8 @@ export default function App() {
               table={overview}
               loadingMeta={loadingOverview}
               connection={connectionWithRegion}
+              readOnly={readOnly}
+              localConnection={local}
             />
           ) : (
             <div className="empty-state">
