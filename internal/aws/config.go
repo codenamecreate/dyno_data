@@ -28,6 +28,7 @@ type ConnectionSpec struct {
 	AccessKeyID     string         `json:"accessKeyId,omitempty"`
 	SecretAccessKey string         `json:"secretAccessKey,omitempty"`
 	SessionToken    string         `json:"sessionToken,omitempty"`
+	ReadOnly        bool           `json:"readOnly,omitempty"`
 }
 
 // LoadAWSConfig builds aws.Config from a ConnectionSpec.

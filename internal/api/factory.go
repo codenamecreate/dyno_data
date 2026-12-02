@@ -15,6 +15,10 @@ type TableAPI interface {
 	Query(ctx context.Context, tableName string, in ddb.QueryInput) (*ddb.ReadPage, error)
 	Scan(ctx context.Context, tableName string, in ddb.ScanInput) (*ddb.ReadPage, error)
 	SeedLocalSample(ctx context.Context) (*ddb.SeedLocalResult, error)
+	PutItem(ctx context.Context, tableName string, in ddb.PutItemInput) (*ddb.MutationResult, error)
+	UpdateItem(ctx context.Context, tableName string, in ddb.UpdateItemInput) (*ddb.MutationResult, error)
+	DeleteItem(ctx context.Context, tableName string, in ddb.DeleteItemInput) (*ddb.MutationResult, error)
+	ImportItems(ctx context.Context, tableName string, in ddb.ImportItemsInput) (*ddb.ImportResult, error)
 }
 
 // DynamoDBFactory builds a DynamoDB client from a connection spec.

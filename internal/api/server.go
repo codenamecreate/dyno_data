@@ -31,6 +31,10 @@ func NewRouter() http.Handler {
 	r.Post("/api/tables/{name}/describe", h.DescribeTable)
 	r.Post("/api/tables/{name}/query", h.QueryTable)
 	r.Post("/api/tables/{name}/scan", h.ScanTable)
+	r.Post("/api/tables/{name}/items/put", h.PutItem)
+	r.Post("/api/tables/{name}/items/update", h.UpdateItem)
+	r.Post("/api/tables/{name}/items/delete", h.DeleteItem)
+	r.Post("/api/tables/{name}/items/import", h.ImportItems)
 	r.Post("/api/local/seed", h.SeedLocal)
 
 	spa := embed.SPAHandler{Root: staticFS}
@@ -47,7 +51,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Dyno-Read-Only")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

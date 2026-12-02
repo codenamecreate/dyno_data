@@ -6,16 +6,31 @@ import {
   isEpochNumberAttr,
   type ItemJSON,
 } from "./dynamoJson";
+import { downloadJSON, exportItems } from "./itemEdit";
 
 interface Props {
   items: ItemJSON[];
   pkName?: string;
   skName?: string;
   ttlAttribute?: string;
+  tableName: string;
+  readOnly: boolean;
+  onNewItem?: () => void;
+  onImport?: () => void;
   onRowClick: (item: ItemJSON, index: number) => void;
 }
 
-export function DataGrid({ items, pkName, skName, ttlAttribute, onRowClick }: Props) {
+export function DataGrid({
+  items,
+  pkName,
+  skName,
+  ttlAttribute,
+  tableName,
+  readOnly,
+  onNewItem,
+  onImport,
+  onRowClick,
+}: Props) {
   const pin = useMemo(() => {
     const p: string[] = [];
     if (pkName) p.push(pkName);
@@ -33,6 +48,42 @@ export function DataGrid({ items, pkName, skName, ttlAttribute, onRowClick }: Pr
     <div className="grid-wrap">
       <div className="grid-toolbar">
         <span className="grid-toolbar-label">{items.length} row(s)</span>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() =>
+            downloadJSON(`${tableName}-export-dynamo.json`, exportItems(items, false))
+          }
+        >
+          Export DynamoDB JSON
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() =>
+            downloadJSON(`${tableName}-export.json`, exportItems(items, true))
+          }
+        >
+          Export plain JSON
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={readOnly}
+          title={readOnly ? "Read-only lock is ON" : "Create a new item"}
+          onClick={onNewItem}
+        >
+          New item
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={readOnly}
+          title={readOnly ? "Read-only lock is ON" : "Bulk import JSON"}
+          onClick={onImport}
+        >
+          Import JSON
+        </button>
         <ColumnPopover
           open={popoverOpen}
           onToggle={() => setPopoverOpen((o) => !o)}
